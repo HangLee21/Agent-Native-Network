@@ -5,6 +5,7 @@ import NetworkTopology from '@/components/network/NetworkTopology.vue'
 import NetworkAlerts from '@/components/network/NetworkAlerts.vue'
 import NetworkRelations from '@/components/network/NetworkRelations.vue'
 import NetworkEngineering from '@/components/network/NetworkEngineering.vue'
+import PacketLab from '@/components/network/PacketLab.vue'
 import { useNetworkStore } from '@/stores/network'
 import { hasPosition, nodeState } from '@/network/model'
 import { TopologyProjector } from '@/network/topology'
@@ -22,9 +23,17 @@ function connect() { void network.connect(network.configuration.mode, { apiBaseU
 function changeMode(value: ConnectionMode) { network.selectConnectionMode(value) }
 const search = ref('')
 const filter = ref('all')
+// Default to every link kind: the Wi-Fi-only view hid both the gateway node and the LoRa
+// uplink edges it anchors, which read as 'the gateway disappeared'.
 const linkFilter = ref('all')
 const topologyProjector = new TopologyProjector()
 const topologyFrame = computed(() => network.snapshot ? topologyProjector.project(network.snapshot, network.now, `${network.connectionKey}:${network.mode}:${network.replay?.id ?? ''}`, network.interrupted) : undefined)
+const transmission = ref<{ origin: string; dst: string; path: string[]; status: string } | null>(null)
+function trackTransmission(value: { origin: string; dst: string; path: string[]; status: string } | null) { transmission.value = value }
+watch(() => network.engineeringStatus?.available, available => {
+  if (!available) return
+  void network.loadPacketLab().catch(() => { /* status stays unavailable; the panel says so */ })
+}, { immediate: true })
 const layout = ref<LayoutMode>('clear')
 const selected = ref('')
 const selectedLink = ref('')
@@ -115,7 +124,7 @@ const scenarioChange = (event: Event) => void network.setScenario((event.target 
         <div class="node-footnote">{{ t('未定位成员仍保留在列表中。') }}</div>
       </aside>
 
-      <NetworkTopology v-if="network.displaySnapshot" :snapshot="network.displaySnapshot" :namespace="network.connectionKey" :demo="workspace === 'mock'" :now="network.now" :interrupted="network.interrupted" :selected="selected" :selected-link="selectedLink" :layout="layout" :link-filter="linkFilter" :frame="topologyFrame" @select="choose" @link="chooseLink" />
+      <NetworkTopology v-if="network.displaySnapshot" :snapshot="network.displaySnapshot" :namespace="network.connectionKey" :demo="workspace === 'mock'" :now="network.now" :interrupted="network.interrupted" :selected="selected" :selected-link="selectedLink" :layout="layout" :link-filter="linkFilter" :frame="topologyFrame" :transmission="transmission" @select="choose" @link="chooseLink" />
       <section v-else class="topology-placeholder"><div class="placeholder-symbol">⌁</div><strong>{{ network.status === 'disabled' ? t('等待配置数据服务') : t('正在读取网络快照') }}</strong><span>{{ t('没有有效报告前，不预填节点或链路。') }}</span></section>
 
       <aside class="inspector">
@@ -126,6 +135,7 @@ const scenarioChange = (event: Event) => void network.setScenario((event.target 
       </aside>
     </div>
 
+    <PacketLab v-if="workspace === 'real' && network.displaySnapshot && network.configuration.mode === 'gateway'" :snapshot="network.displaySnapshot" :now="network.now" :selected="selected" :disabled="network.mode !== 'live' || network.status !== 'online'" @track="trackTransmission" />
     <NetworkRelations v-if="network.snapshot" :snapshot="network.snapshot" :selected="selected" :selected-link="selectedLink" :now="network.now" :interrupted="network.interrupted" :link-filter="linkFilter" :frame="topologyFrame" @link="chooseLink" />
     <NetworkEngineering v-if="workspace === 'real' && network.configuration.mode === 'gateway'" :key="network.connectionKey" />
 

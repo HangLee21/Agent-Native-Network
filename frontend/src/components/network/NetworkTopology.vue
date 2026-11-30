@@ -6,7 +6,7 @@ import { topologyLayout, TopologyProjector, type GraphEdge, type TopologyFrame }
 import { linkEvidenceLabel, stateLabel, tagLabel } from '@/network/presentation'
 import type { LayoutMode, NetworkSnapshot, Point } from '@/network/types'
 
-const props = defineProps<{ snapshot: NetworkSnapshot; now: number; interrupted: boolean; selected: string; selectedLink: string; layout: LayoutMode; linkFilter: string; namespace: string; demo: boolean; frame?: TopologyFrame }>()
+const props = defineProps<{ snapshot: NetworkSnapshot; now: number; interrupted: boolean; selected: string; selectedLink: string; layout: LayoutMode; linkFilter: string; namespace: string; demo: boolean; frame?: TopologyFrame; transmission?: { origin: string; dst: string; path: string[]; status: string } | null }>()
 const emit = defineEmits<{ select: [id: string]; link: [id: string] }>()
 const svg = ref<SVGSVGElement | null>(null)
 const manual = ref<Record<string, Point>>({})
@@ -20,6 +20,9 @@ watch(sourceKey, key => { manual.value = readPositions(key); resetView() }, { im
 watch(() => props.layout, resetView)
 const projector = new TopologyProjector()
 const frame = computed(() => props.frame ?? projector.project(props.snapshot, props.now, props.namespace, props.interrupted))
+// The receiver is the anchor of every uplink edge, so it must stay on screen even in
+// the Wi-Fi-only view; filtering it out made the gateway vanish whenever linkFilter was
+// 'wifi', which is also the default. Edge filtering below is unchanged.
 const graphNodes = computed(() => props.snapshot.nodes)
 const logical = computed(() => topologyLayout(graphNodes.value, frame.value.edges))
 const bounds = computed(() => props.layout === 'gps' ? { width: 980, height: 580 } : logical.value)
@@ -32,6 +35,17 @@ const eligible = computed(() => frame.value.edges.filter(e => (props.linkFilter 
 const edges = computed(() => eligible.value.filter(e => allLinks.value || eligible.value.length <= 30 || (!!props.selected && (e.from === props.selected || e.to === props.selected))))
 const nearby = computed(() => new Set(eligible.value.filter(e => e.state === 'fresh' && (e.from === props.selected || e.to === props.selected)).flatMap(e => [e.from, e.to])))
 const transform = computed(() => `translate(${bounds.value.width / 2 + pan.value.x} ${bounds.value.height / 2 + pan.value.y}) scale(${zoom.value}) translate(${-bounds.value.width / 2} ${-bounds.value.height / 2})`)
+const pairKey = (a: string, b: string) => [a, b].sort().join('|')
+const transmissionPairs = computed(() => {
+  const pairs = new Set<string>(), path = props.transmission?.path ?? []
+  for (let index = 1; index < path.length; index++) pairs.add(pairKey(path[index - 1]!, path[index]!))
+  return pairs
+})
+const transmissionPath = computed(() => {
+  const path = (props.transmission?.path ?? []).map(id => positions.value[id]).filter((point): point is Point => !!point)
+  return path.length < 2 ? '' : 'M ' + path.map(point => `${point.x} ${point.y}`).join(' L ')
+})
+const transmissionOrigin = computed(() => props.transmission ? positions.value[props.transmission.origin] : undefined)
 function resetView() { zoom.value = 1; pan.value = { x: 0, y: 0 } }
 function resetLayout() { manual.value = {}; try { localStorage.removeItem(sourceKey.value) } catch { /* optional storage */ } resetView() }
 function setZoom(change: number) { zoom.value = Math.max(.45, Math.min(3.5, zoom.value * change)) }
@@ -45,7 +59,7 @@ function curve(e: GraphEdge): string {
   return `M ${ax} ${ay} Q ${(ax + bx) / 2 - dy / length * offset} ${(ay + by) / 2 + dx / length * offset} ${bx} ${by}`
 }
 function linkClass(e: GraphEdge) {
-  return { [e.state]: true, focused: !!props.selected && (e.from === props.selected || e.to === props.selected), lora: e.kind === 'lora', picked: e.directions.some(d => props.selectedLink === d.id), muted: !!props.selected && e.from !== props.selected && e.to !== props.selected }
+  return { [e.state]: true, focused: !!props.selected && (e.from === props.selected || e.to === props.selected), lora: e.kind === 'lora', picked: e.directions.some(d => props.selectedLink === d.id), muted: !!props.selected && e.from !== props.selected && e.to !== props.selected, transmitting: transmissionPairs.value.has(pairKey(e.from, e.to)) }
 }
 function point(event: PointerEvent): Point {
   const matrix = svg.value?.getScreenCTM()
@@ -92,6 +106,8 @@ onBeforeUnmount(up)
         <g v-if="layout === 'gps' && visibleNodes.length" class="gps-map-guide" data-test="gps-map-guide"><path d="M 925 100 V 50 M 917 63 L 925 50 L 933 63" /><text x="925" y="40" text-anchor="middle">N</text><path d="M 45 530 V 538 H 145 V 530" /><text x="45" y="558">≈ {{ scaleMeters }} m</text></g>
         <g :transform="transform">
           <g v-if="layout === 'clear' && logical.groups.length > 1" class="component-groups"><g v-for="(group, index) in logical.groups" :key="group.id" :data-group="group.id"><rect class="component-boundary" :x="group.x" :y="group.y" :width="group.width" :height="group.height" rx="22" /><text class="component-label" :x="group.x + 15" :y="group.y + 24">{{ group.members.length > 1 ? t('连接组 {index}', { index: index + 1 }) : t('暂无新鲜链路') }}</text></g></g>
+          <g v-if="transmission?.status === 'sending' && transmissionOrigin" class="transmission-origin-ring" aria-hidden="true"><circle :cx="transmissionOrigin.x" :cy="transmissionOrigin.y" r="36" class="transmission-origin" /></g>
+          <g v-if="transmissionPath" class="transmission" aria-hidden="true"><path :d="transmissionPath" class="transmission-route" /><circle r="7" class="transmission-token"><animateMotion :path="transmissionPath" dur="1.8s" repeatCount="indefinite" /></circle></g>
           <g v-for="edge in edges" :key="edge.id" class="edge" :class="linkClass(edge)" role="button" tabindex="0" :data-link="edge.primary.id" :data-pair="edge.id" :data-state="edge.state" :data-evidence="linkEvidenceState(edge.primary, snapshot, now, interrupted)" :aria-label="`${edge.primary.from} → ${edge.primary.to} · ${edge.state === 'fresh' ? t('新鲜链路') : t('暂时失效')}`" @pointerdown.stop @click.stop="emit('link', edge.primary.id)" @keydown.enter="emit('link', edge.primary.id)">
             <title>{{ linkEvidenceLabel(edge.primary, snapshot, now, interrupted) }}</title><path :d="curve(edge)" class="edge-hit" /><path :d="curve(edge)" class="edge-line" :marker-start="edge.reverse ? 'url(#network-arrow)' : undefined" :marker-end="edge.forward ? 'url(#network-arrow)' : undefined" />
           </g>
