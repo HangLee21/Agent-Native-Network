@@ -16,6 +16,7 @@
 #include "route_config_store.h"
 #include "progress_health.h"
 #include "lora_ref/lora_ref.h"
+#include "lora_ref/flight_control.h"
 #include <math.h>
 #include "mid_display.h"
 #include <stdio.h>
@@ -56,6 +57,7 @@ static int active,radio,wifi_ready,waiting,stopping,locked;
  * without reflashing. "espnow" is the only implemented backend for now; "lora24" is
  * accepted and stored, and reports as pending until that backend is built. */
 static char link_mode[8]="espnow";
+static int neighbor_report_applied,neighbor_report_dropped;
 static int link_mode_loaded;
 static void link_mode_load(void){
  if(link_mode_loaded)return;
@@ -338,6 +340,22 @@ static int position_parse(cJSON*j,mt_position*p){
 }
 static void rf_observation(const input*e,int filtered){mid_id peer;memcpy(peer.mac,e->mac,6);cJSON*j=event("rf_rx");field_id(j,"peer_id",peer);field_id(j,"receiver_id",self);cJSON_AddStringToObject(j,"direction","peer_to_receiver");if(e->rssi_valid)cJSON_AddNumberToObject(j,"rssi_dbm",e->rssi);else cJSON_AddNullToObject(j,"rssi_dbm");if(e->channel_valid)cJSON_AddNumberToObject(j,"channel",e->rx_channel);else cJSON_AddNullToObject(j,"channel");cJSON_AddStringToObject(j,"rf_source",e->rssi_valid?"measured":"unavailable");cJSON_AddNumberToObject(j,"sample_at_ms",(double)e->rx_at_ms);cJSON_AddNumberToObject(j,"sample_age_ms",(double)(millis()-e->rx_at_ms));cJSON_AddNumberToObject(j,"frame_bytes",e->len);cJSON_AddStringToObject(j,"frame_kind",!memcmp(e->data,"MT01",4)?"MT01":!memcmp(e->data,"SR01",4)?"SR01":!memcmp(e->data,"MID1",4)?"MID1":"unknown");cJSON_AddBoolToObject(j,"filtered",filtered);int nd=!memcmp(e->data,"ND01",4);if(!nd)output(j);if(!filtered)mid_mt_sample(&mobile,peer,e->rssi_valid,e->rssi,e->channel_valid,e->rx_channel,e->rx_at_ms);}
 #include "field_runtime.inc"
+/* LRC3 arrives in the LoRa worker. Only queue it here; the main task owns the
+ * router and performs the actual source-route submission. */
+typedef struct { uint8_t dst[6]; uint16_t len; uint8_t payload[FC_SEND_PAYLOAD]; } lora_send_job;
+static QueueHandle_t lora_send_queue;
+static int lora_send_enqueue(const uint8_t dst[6],const uint8_t *payload,size_t len,uint32_t *seq){
+ if(!lora_send_queue||!dst||!payload||!seq||!len||len>FC_SEND_PAYLOAD)return 0;
+ lora_send_job job;memcpy(job.dst,dst,6);job.len=(uint16_t)len;memcpy(job.payload,payload,len);
+ if(xQueueSend(lora_send_queue,&job,0)!=pdTRUE){return 0;}
+ *seq=0;
+ return 1;
+}
+static void lora_send_tick(void){
+ if(!lora_send_queue){return;}
+ lora_send_job job;
+ while(xQueueReceive(lora_send_queue,&job,0)==pdTRUE){mid_id dst;memcpy(dst.mac,job.dst,6);(void)field_submit(dst,job.payload,job.len);}
+}
 static int target_boot_find(mid_id dst,uint32_t*value,uint32_t*age,const char**source){uint64_t now=millis();nd_peer*p=nd_find(&neighbors,dst);if(p&&nd_state(p,now)==2){*value=p->boot;*age=(uint32_t)(now-p->ack);*source="direct_confirmed";return 0;}if(!bc_get(&observed_boots,dst.mac,now,value,age)){*source="observed_origin";return 0;}return -1;}
 static void command(const char*line,int len){if(!link_mode_loaded)link_mode_load();
  cJSON*j=NULL,*res=NULL;const char*cmd=NULL,*nonce=NULL,*why="invalid_command",*boot_source=NULL;int ok=0;uint32_t submitted_seq=0,reliable_id=0,reliable_dst_boot=0,boot_age=0;mid_id submitted_dst={{0}};const char*end=NULL;
@@ -377,7 +395,22 @@ static void command(const char*line,int len){if(!link_mode_loaded)link_mode_load
  }else if(!strcmp(cmd,"neighbors")||!strcmp(cmd,"neighbor")){ok=1;
  }else if(!strcmp(cmd,"neighbor_probe")){
   mid_id id;if(!active||!have_discovery||parse_id(str(j,"node_id"),&id)||!nd_find(&neighbors,id)){why="unknown_or_inactive";goto reply;}if(millis()<probe_after||count==16||sequence==UINT32_MAX){why="probe_rate_limit_or_queue";goto reply;}mid_packet p;nd_hello(&neighbors,&p,++sequence);ok=enqueue(p,id)==0;probe_after=millis()+1000;
- }else if(!strcmp(cmd,"deploy")){
+ }else if(!strcmp(cmd,"neighbor_report")){
+     /* Host WiFi adapter reports what it sees. Merged into the same neighbour table the
+      * ESP-NOW callbacks write, so the LRN1 report carries one row per peer regardless of
+      * which transport proved the link. */
+     cJSON*rows=cJSON_GetObjectItemCaseSensitive(j,"peers");cJSON*row;uint32_t src=1;
+     uint64_t now=millis();int applied=0,dropped=0;
+     if(!cJSON_IsArray(rows)){why="invalid_peers";goto reply;}
+     (void)u32(j,"src",&src);
+     cJSON_ArrayForEach(row,rows){
+      mid_id id;uint32_t boot=0;
+      if(!cJSON_IsString(cJSON_GetObjectItemCaseSensitive(row,"mac"))||parse_id(str(row,"mac"),&id)){dropped++;continue;}
+      (void)u32(row,"boot",&boot);
+      if(nd_host_report(&neighbors,id,boot,(uint8_t)src,now)){dropped++;}else{applied++;}
+     }
+     neighbor_report_applied=applied;neighbor_report_dropped=dropped;ok=1;
+    }else if(!strcmp(cmd,"deploy")){
   if(have_discovery||discovery_fault){why="discovery_present_clear_first";goto reply;}
   if(active||radio||waiting||locked){why="busy_or_locked";goto reply;}
   mid_deployment proposed={0};uint8_t bytes[MID_DEPLOYMENT_BYTES];const char*id=str(j,"profile_id");cJSON*auto_value=cJSON_GetObjectItemCaseSensitive(j,"autostart");
@@ -426,6 +459,7 @@ reply:
  if(ok&&submitted_seq){cJSON_AddNumberToObject(res,"packet_seq",submitted_seq);cJSON_AddNumberToObject(res,"origin_boot",boot);field_id(res,"origin",self);field_id(res,"dst",submitted_dst);cJSON_AddBoolToObject(res,"destination_confirmed",false);}
  if(ok&&cmd&&(!strcmp(cmd,"info")||!strcmp(cmd,"node_id_get")||!strcmp(cmd,"node_id_set")))node_number_json(res);
  if(ok&&cmd&&!strcmp(cmd,"info")){cJSON_AddStringToObject(res,"firmware","mid-espnow");cJSON_AddStringToObject(res,"chip","esp32s3");cJSON_AddStringToObject(res,"board","EoRa-HUB-400TB");cJSON_AddNumberToObject(res,"display_api",MID_DISPLAY_API_VERSION);cJSON_AddNumberToObject(res,"telemetry_api",1);cJSON_AddNumberToObject(res,"field_api",2);cJSON_AddNumberToObject(res,"lora_ref_api",1);cJSON_AddStringToObject(res,"field_ip_schema","field.ip.v2");cJSON_AddStringToObject(res,"link_mode",link_mode);cJSON_AddStringToObject(res,"link_mode_active",link_mode_active());cJSON_AddBoolToObject(res,"link_mode_pending",strcmp(link_mode,link_mode_active())!=0);cJSON_AddStringToObject(res,"link_backend",link->name);cJSON_AddNumberToObject(res,"link_send_ok",link_send_ok);cJSON_AddNumberToObject(res,"link_send_fail",link_send_fail);cJSON_AddNumberToObject(res,"link_send_oversize",link_send_oversize);char label[2]={screen.identity.label,0};cJSON_AddStringToObject(res,"device_label",label);}
+ if(ok&&cmd&&!strcmp(cmd,"neighbor_report")){cJSON_AddNumberToObject(res,"applied",neighbor_report_applied);cJSON_AddNumberToObject(res,"dropped",neighbor_report_dropped);}
  if(ok&&cmd&&!strcmp(cmd,"stats")){cJSON_AddNumberToObject(res,"uart_rx_bytes",__atomic_load_n(&uart_received_bytes,__ATOMIC_RELAXED));cJSON_AddNumberToObject(res,"uart_fifo_overflows",__atomic_load_n(&uart_fifo_overflows,__ATOMIC_RELAXED));cJSON_AddNumberToObject(res,"uart_ring_overflows",__atomic_load_n(&uart_ring_overflows,__ATOMIC_RELAXED));cJSON_AddNumberToObject(res,"tx_queued",screen.counts.queued);cJSON_AddNumberToObject(res,"tx_submitted",screen.counts.submitted);cJSON_AddNumberToObject(res,"link_ok",screen.counts.link_ok);cJSON_AddNumberToObject(res,"link_fail",screen.counts.link_fail);cJSON_AddNumberToObject(res,"rx_local",screen.counts.rx_dest);cJSON_AddNumberToObject(res,"rx_duplicate",screen.counts.rx_duplicate);cJSON_AddNumberToObject(res,"rx_relay",screen.counts.rx_relay);cJSON_AddNumberToObject(res,"local_fail",screen.counts.local_fail);cJSON_AddNumberToObject(res,"timeouts",screen.counts.timeouts);cJSON_AddNumberToObject(res,"faults",screen.fault_count);cJSON_AddNumberToObject(res,"config_seq",node.config_seq);cJSON_AddNumberToObject(res,"queue_depth",count);cJSON_AddNumberToObject(res,"display_hw",mid_display_hardware_state());cJSON_AddStringToObject(res,"destination_status","unconfirmed");cJSON_AddNumberToObject(res,"route_warm_queries",warm_queries);cJSON_AddNumberToObject(res,"route_warm_hits",warm_hits);cJSON_AddNumberToObject(res,"route_warm_misses",warm_misses);cJSON_AddNumberToObject(res,"route_retries",router.retries);cJSON_AddNumberToObject(res,"route_rreq_denied",router.rreq_denied);cJSON_AddNumberToObject(res,"send_callback_timeouts",callback_timeouts);cJSON_AddNumberToObject(res,"uart_tx_drops",uart_tx_drops);cJSON_AddNumberToObject(res,"radio_heal_attempts",heal_attempts);cJSON_AddBoolToObject(res,"radio_heal_pending",heal_at!=0);cJSON_AddNumberToObject(res,"input_overflow_total",input_overflow_total);}
  if(ok&&cmd&&!strcmp(cmd,"stats")){cJSON_AddNumberToObject(res,"reliable_delivered",reliable.delivered);cJSON_AddNumberToObject(res,"reliable_timeouts",reliable.timeouts);cJSON_AddNumberToObject(res,"reliable_duplicates",reliable.duplicates);cJSON_AddNumberToObject(res,"reliable_rejected",reliable.rejected);cJSON_AddNumberToObject(res,"reliable_seen_full",reliable.seen_full);cJSON_AddNumberToObject(res,"reliable_ack_queue_full",reliable_ack_full);cJSON_AddNumberToObject(res,"reliable_ack_failed",reliable_ack_failed);}
  cJSON_AddBoolToObject(res,"link_filter_enabled",filter_enabled);
@@ -509,7 +543,7 @@ static void radio_heal(void){
 void app_main(void){
  link_mode_load(); /* must be known before radio_start() picks a link radio */
  vTaskPrioritySet(NULL,5);esp_reset_reason_t reason=esp_reset_reason();hg_boot(&health_record,reason==ESP_RST_TASK_WDT?2:reason==ESP_RST_SW?1:0);__atomic_store_n(&health_restarts,health_record.count,__ATOMIC_RELEASE);if(!task_watchdog_config(health_record.count<HG_MAX_RESTARTS))main_wdt_registered=esp_task_wdt_add(NULL)==ESP_OK||esp_task_wdt_status(NULL)==ESP_OK;
- esp_err_t u=uart_driver_install(UART_NUM_0,4096,4096,16,&uart_events,0);if(u!=ESP_OK){printf("MID UART driver failure %d; no radio\n",(int)u);return;}if(uart_set_baudrate(UART_NUM_0,460800)!=ESP_OK){printf("MID UART baud failure; no radio\n");return;}uart_set_hw_flow_ctrl(UART_NUM_0,UART_HW_FLOWCTRL_DISABLE,0);uart_vfs_dev_use_driver(UART_NUM_0);esp_err_t r;unsigned nvs_failures=0;while((r=nvs_flash_init())!=ESP_OK){printf("MID NVS failure %d; retry without erase/radio\n",(int)r);fflush(stdout);nvs_failures++;uint32_t wait_ms=nvs_failures>=3?60000u:(1000u<<nvs_failures);if(nvs_failures>=3)nvs_failures=0;startup_wait(wait_ms);}if(esp_read_mac(self.mac,ESP_MAC_WIFI_STA)!=ESP_OK)return;boot=esp_random()|1u;node_number_load();mid_mt_init(&mobile,self,boot,0);field_boot();lora_ref_init(self,boot);
+ esp_err_t u=uart_driver_install(UART_NUM_0,4096,4096,16,&uart_events,0);if(u!=ESP_OK){printf("MID UART driver failure %d; no radio\n",(int)u);return;}if(uart_set_baudrate(UART_NUM_0,460800)!=ESP_OK){printf("MID UART baud failure; no radio\n");return;}uart_set_hw_flow_ctrl(UART_NUM_0,UART_HW_FLOWCTRL_DISABLE,0);uart_vfs_dev_use_driver(UART_NUM_0);esp_err_t r;unsigned nvs_failures=0;while((r=nvs_flash_init())!=ESP_OK){printf("MID NVS failure %d; retry without erase/radio\n",(int)r);fflush(stdout);nvs_failures++;uint32_t wait_ms=nvs_failures>=3?60000u:(1000u<<nvs_failures);if(nvs_failures>=3)nvs_failures=0;startup_wait(wait_ms);}if(esp_read_mac(self.mac,ESP_MAC_WIFI_STA)!=ESP_OK)return;boot=esp_random()|1u;node_number_load();mid_mt_init(&mobile,self,boot,0);field_boot();lora_ref_init(self,boot);lora_send_queue=xQueueCreate(4,sizeof(lora_send_job));if(lora_send_queue)lora_ref_set_send_handler(lora_send_enqueue);
  mid_display_identity identity={.channel=CHANNEL,.protocol=MID_DISPLAY_MID,.label='?',.node_id=node_number};memcpy(identity.mac,self.mac,6);
  const uint8_t registered[5][6]={{0x90,0xda,0x72,0x48,0xa4,0xf8},{0x90,0xda,0x72,0x48,0xa5,0xcc},{0x90,0xda,0x72,0x48,0xa4,0xe0},{0x90,0xda,0x72,0x48,0xa5,0x20},{0x90,0xda,0x72,0x48,0xa6,0x98}};for(unsigned i=0;i<5;i++)if(!memcmp(self.mac,registered[i],6)){identity.label=(char)('A'+i);break;}
  (void)mid_display_model_init(&screen,&identity);const char*help[5]={"JSON + nonce required","info / stats / stop","deploy / local_start","deployment_clear","send dst payload_hex"};(void)mid_display_set_help(&screen,help);(void)mid_display_start(&screen);
@@ -556,7 +590,7 @@ input_done:
   if(waiting&&telemetry_waiting&&millis()-submitted>=1000){telemetry_link_fail++;waiting=telemetry_waiting=0;callback_timeouts++;locked=1;heal_at=millis()+HEAL_DELAY_MS;stop_all();output(event("telemetry_callback_timeout"));}
   if(waiting&&!telemetry_waiting&&route_waiting&&millis()-submitted>=1000){sr_tx_unknown(&router,&route_pending,millis());waiting=route_waiting=0;callback_timeouts++;locked=1;heal_at=millis()+HEAL_DELAY_MS;stop_all();output(event("route_callback_timeout"));}
   if(waiting&&!telemetry_waiting&&!route_waiting&&millis()-submitted>=1000){observation("callback_timeout",pending.packet.kind==2?MID_DISPLAY_EV_TX_TIMEOUT:0,&pending.packet,&pending.next,-5);waiting=0;callback_timeouts++;locked=1;heal_at=millis()+HEAL_DELAY_MS;stop_all();}
-  if(active&&have_discovery){if(route_mode)route_tick();discovery_tick();pump();if(route_mode)route_pump();}
+  if(active&&have_discovery){if(route_mode)route_tick();discovery_tick();pump();if(route_mode)route_pump();}lora_send_tick();
   if(active&&!have_discovery){uint16_t draws[2];for(unsigned f=0;f<2;f++){uint32_t x;do{x=esp_random();}while(x==UINT32_MAX);draws[f]=(uint16_t)(x%65535);}if(mid_tick(&node,millis(),draws)==1){if(applied_pending){mid_packet p={.kind=1,.origin=node.publisher,.boot=node.publisher_boot,.seq=node.config_seq};observation("config_applied",MID_DISPLAY_EV_CFG_APPLIED,&p,NULL,0);applied_pending=0;}for(unsigned f=0;f<node.table.k;f++){cJSON*j=event("route_selected");cJSON_AddNumberToObject(j,"flow",f);field_id(j,"src",node.table.nodes[node.table.src[f]]);field_id(j,"dst",node.table.nodes[node.table.dst[f]]);if(node.next[f]>=0)field_id(j,"next_hop",node.table.nodes[node.next[f]]);else cJSON_AddNullToObject(j,"next_hop");output(j);}}pump();}
   telemetry_pump();status_display();fflush(stdout);health_start_tick();__atomic_fetch_add(&main_progress,1,__ATOMIC_RELEASE);if(main_wdt_registered)(void)esp_task_wdt_reset();
  }

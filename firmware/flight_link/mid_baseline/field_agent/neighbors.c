@@ -43,3 +43,32 @@ void nd_trim(nd_node* n, uint64_t now) {
 		memset(p, 0, sizeof(*p));
 	}
 }
+
+/* A host-side link report is authoritative about liveness (the adapter just saw the peer)
+ * but says nothing about ESP-NOW ACKs, so a brand new row is marked confirmed: a station
+ * entry only exists when the peer is associated with us. */
+int nd_host_report(nd_node* n, mid_id id, uint32_t boot, uint8_t src, uint64_t now) {
+	if (!n || mid_equal(id, n->self)) return -1;
+	nd_peer* p = nd_find(n, id);
+	if (!p) {
+		for (unsigned i = 0; i < ND_PEERS; i++) {
+			if (!n->peers[i].used) { p = &n->peers[i]; break; }
+		}
+		if (!p) {
+			nd_trim(n, now);
+			for (unsigned i = 0; i < ND_PEERS; i++) {
+				if (!n->peers[i].used) { p = &n->peers[i]; break; }
+			}
+		}
+		if (!p) return -1;
+		memset(p, 0, sizeof(*p));
+		p->id = id;
+		p->used = 1;
+	}
+	if (boot) p->boot = boot;
+	p->src = src;
+	p->seen = now;
+	p->ack = now;
+	p->confirmed = 1;
+	return 0;
+}

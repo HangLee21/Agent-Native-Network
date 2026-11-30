@@ -26,6 +26,10 @@ static void write_row(uint8_t* base, unsigned slot, const nd_peer* p, const mt_n
 	memcpy(r, p->id.mac, 6);
 	put(r + 6, p->boot, 4);
 	r[10] = (uint8_t)nd_state((nd_peer*)p, now);
+	/* Byte 18: which transport proved this link. 0 is ESP-NOW, which keeps the
+	 * field backwards compatible with every node that never sets it. Byte 19 is
+	 * the RF channel below, so 18 is the only spare byte in the row. */
+	r[18] = p->src;
 	put(r + 12, age_of(now, p->seen, 12000), 2);
 	if (p->confirmed) {
 		r[11] |= 1;
