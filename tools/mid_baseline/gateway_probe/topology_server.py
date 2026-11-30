@@ -51,6 +51,9 @@ def mac_text(raw):
 # with a `txpk` body makes it transmit. The node answers with an LRA2 receipt over the air,
 # which we match back to the command by its 8-byte id.
 LRC2 = struct.Struct("<4sBBH6sHIIQIIII")
+LRC3 = struct.Struct("<4sBBH6sHIIQI6sBB")
+LRA3 = struct.Struct("<4sBBH6sHIIQIIII")
+LRC3_MAX_PAYLOAD = 124
 
 
 def build_command(target, target_boot, report_seq, operation, value, ttl_ms, cmd_id):
@@ -63,7 +66,38 @@ def build_command(target, target_boot, report_seq, operation, value, ttl_ms, cmd
     return raw[:-4] + struct.pack("<I", zlib.crc32(raw[:-4]))
 
 
+def build_send_command(target, target_boot, report_seq, dst, payload, ttl_ms, cmd_id):
+    """Encode one LRC3 business-send command: target node sends payload to dst."""
+    if not isinstance(payload, bytes) or len(payload) > LRC3_MAX_PAYLOAD:
+        raise ValueError("LRC3 payload must be bytes, length 0..124")
+    raw_target = bytes.fromhex(target.replace(":", ""))
+    raw_dst = bytes.fromhex(dst.replace(":", ""))
+    if len(raw_target) != 6 or len(raw_dst) != 6 or raw_target == raw_dst or raw_dst[0] & 1:
+        raise ValueError("LRC3 target/destination must be distinct unicast MACs")
+    if not 1000 <= ttl_ms <= 60000:
+        raise ValueError("LRC3 ttl must be 1000..60000 ms")
+    header = LRC3.pack(b"LRC3", 1, 3, 48 + len(payload), raw_target, 0,
+                       target_boot, report_seq, cmd_id, ttl_ms, raw_dst, len(payload), 0)
+    raw = header + payload
+    return raw + struct.pack("<I", zlib.crc32(raw))
+
+
 def decode_receipt(raw):
+    if not isinstance(raw, (bytes, bytearray)) or len(raw) != 48:
+        raise ValueError("receipt must be exactly 48 bytes")
+    if raw[:4] == b"LRA3":
+        (magic, version, op, length, mac, flags, boot, seq, ident, status, packet_seq,
+         reserved, crc) = LRA3.unpack(raw)
+        if magic != b"LRA3" or version != 1 or op != 3 or length != 48 or reserved:
+            raise ValueError("not an LRA3 receipt")
+        if crc != zlib.crc32(raw[:-4]):
+            raise ValueError("LRA3 CRC")
+        return {
+            "target": mac_text(mac), "target_boot": boot, "report_seq": seq,
+            "cmd_id": "%016x" % ident, "operation": "send",
+            "accepted": status == 2, "rejected": status == 3, "executed": False,
+            "status": status, "packet_seq": packet_seq, "duplicate": bool(flags & 1),
+        }
     (magic, version, op, length, mac, flags, boot, seq, ident, status, value, uptime,
      crc) = LRC2.unpack(raw)
     if magic != b"LRA2" or version != 1 or length != 48:
@@ -125,7 +159,11 @@ class Topology:
         for entry in reversed(self.commands):
             if entry["cmd_id"] == receipt["cmd_id"]:
                 entry["receipt"] = receipt
-                entry["state"] = "executed" if receipt["executed"] else "rejected"
+                if receipt.get("operation") == "send":
+                    entry["state"] = "accepted" if receipt.get("accepted") else "rejected"
+                    entry["packet_seq"] = receipt.get("packet_seq")
+                else:
+                    entry["state"] = "executed" if receipt["executed"] else "rejected"
                 return entry
         return None
 
@@ -272,6 +310,7 @@ class Topology:
                     "rssi_dbm": struct.unpack("b", row[16:17])[0] if row[11] & 0x02 else None,
                     "rf_age_ms": struct.unpack("<H", row[17:19])[0] if row[11] & 0x04 else None,
                     "wifi_channel": row[19] if row[11] & 0x08 else None,
+                    "link_source": ("espnow", "wifi_host", "lora24")[row[18]] if row[18] < 3 else "unknown",
                 })
             offset = 44 + 20 * rows
             if has_status:
@@ -529,14 +568,23 @@ def supervise_udp(topology, port, stop, *, worker_fn=udp_loop):
 
 
 def send_command(topology, target, target_boot, report_seq, operation, value=0,
-                 ttl_ms=10000, freq_hz=470500000, datr="SF7BW125"):
-    """Transmit one LRC2 command through the gateway.
+                 ttl_ms=10000, freq_hz=470500000, datr="SF7BW125", dst=None, payload_hex=None):
+    """Transmit one LRC2 or LRC3 command through the gateway.
 
     Returns a dict describing what was sent. The gateway must have spoken to us at least once
     so its address is known; otherwise there is nowhere to send the PULL_RESP.
     """
     cmd_id = int.from_bytes(os.urandom(8), "big") or 1
-    frame = build_command(target, target_boot, report_seq, operation, value, ttl_ms, cmd_id)
+    if operation == "send":
+        if not isinstance(dst, str) or not isinstance(payload_hex, str):
+            raise ValueError("send requires dst and payload_hex")
+        try:
+            payload = bytes.fromhex(payload_hex)
+        except ValueError as exc:
+            raise ValueError("payload_hex must contain complete bytes") from exc
+        frame = build_send_command(target, target_boot, report_seq, dst, payload, ttl_ms, cmd_id)
+    else:
+        frame = build_command(target, target_boot, report_seq, operation, value, ttl_ms, cmd_id)
     txpk = {
         "imme": True, "freq": freq_hz / 1e6, "powe": 14, "modu": "LORA",
         "datr": datr, "codr": "4/5", "size": len(frame),
@@ -554,6 +602,7 @@ def send_command(topology, target, target_boot, report_seq, operation, value=0,
         "report_seq": report_seq, "operation": operation, "value": value,
         "ttl_ms": ttl_ms, "frame_hex": frame.hex(), "sent_at_ms": int(time.time() * 1000),
         "gateway": addr[0], "state": "sent", "receipt": None,
+        "dst": dst, "payload_hex": payload_hex, "payload_bytes": len(bytes.fromhex(payload_hex)) if payload_hex else 0,
     }
     topology.note_command(entry)
     return entry
@@ -601,15 +650,35 @@ def handler_for(topology):
                 return
             try:
                 body = _read_json(self)
-                entry = send_command(
-                    topology,
-                    target=body["target"],
-                    target_boot=int(body["target_boot"]),
-                    report_seq=int(body["report_seq"]),
-                    operation=body.get("operation", "echo"),
-                    value=int(body.get("value", 0)),
-                    ttl_ms=int(body.get("ttl_ms", 10000)),
-                )
+                operation = body.get("operation", "echo")
+                target = str(body["target"]).lower()
+                if operation == "send":
+                    with topology.lock:
+                        record = topology.reports.get(target)
+                    if not record:
+                        raise ValueError("target has no recent LRN1 report; cannot anchor LRC3")
+                    report = record["report"]
+                    target_boot, report_seq = int(report["observer_boot"]), int(report["report_seq"])
+                    entry = send_command(
+                        topology,
+                        target=target,
+                        target_boot=target_boot,
+                        report_seq=report_seq,
+                        operation="send",
+                        ttl_ms=int(body.get("ttl_ms", 10000)),
+                        dst=str(body["dst"]).lower(),
+                        payload_hex=str(body["payload_hex"]),
+                    )
+                else:
+                    entry = send_command(
+                        topology,
+                        target=target,
+                        target_boot=int(body["target_boot"]),
+                        report_seq=int(body["report_seq"]),
+                        operation=operation,
+                        value=int(body.get("value", 0)),
+                        ttl_ms=int(body.get("ttl_ms", 10000)),
+                    )
                 payload = json.dumps({"ok": True, "command": entry}, ensure_ascii=False).encode("utf-8")
                 code = 200
             except Exception as exc:
