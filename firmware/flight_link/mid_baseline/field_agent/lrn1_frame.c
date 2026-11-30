@@ -26,24 +26,31 @@ static void write_row(uint8_t* base, unsigned slot, const nd_peer* p, const mt_n
 	memcpy(r, p->id.mac, 6);
 	put(r + 6, p->boot, 4);
 	r[10] = (uint8_t)nd_state((nd_peer*)p, now);
-	/* Byte 18: which transport proved this link. 0 is ESP-NOW, which keeps the
-	 * field backwards compatible with every node that never sets it. Byte 19 is
-	 * the RF channel below, so 18 is the only spare byte in the row. */
-	r[18] = p->src;
 	put(r + 12, age_of(now, p->seen, 12000), 2);
 	if (p->confirmed) {
 		r[11] |= 1;
 		put(r + 14, age_of(now, p->ack, 9000), 2);
 	}
+	int best = 0;          /* 0 none, 1 ESP-NOW RF, 2 host WiFi */
+	int best_rssi = -128;
 	for (unsigned k = 0; k < MT_ROWS; k++) {
 		const mt_rf* rf = &m->rf[k];
 		if (!rf->used || !mid_equal(rf->peer, p->id) || rf->at > now) continue;
 		r[11] |= 4;
 		put(r + 17, age_of(now, rf->at, 12000), 2);
-		if (rf->rssi_valid) { r[11] |= 2; r[16] = (uint8_t)(int8_t)rf->rssi; }
+		if (rf->rssi_valid) { best = 1; best_rssi = rf->rssi; }
 		if (rf->channel_valid) { r[11] |= 8; r[19] = (uint8_t)rf->channel; }
 		break;
 	}
+	/* One row per peer: keep whichever transport reports the stronger signal, so the
+	 * gateway and the viewer never have to merge two links for the same pair. */
+	if (p->host_valid && (!best || p->host_rssi > best_rssi)) {
+		best = 2;
+		best_rssi = p->host_rssi;
+		r[11] |= 2;
+		r[16] = (uint8_t)(int8_t)p->host_rssi;
+	}
+	if (best) r[18] = best == 2 ? 1 : (p->src == 2 ? 2 : 0);
 }
 
 /* 24 bytes. Bytes 20..23 stay zero for future fields. */
