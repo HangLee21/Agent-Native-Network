@@ -3,6 +3,8 @@
 #include "flight_control.h"
 #include "recovery.h"
 #include "../lrn1_frame.h"
+
+
 #include "freertos/FreeRTOS.h"
 #include "freertos/queue.h"
 #include "freertos/task.h"
@@ -177,7 +179,10 @@ static void worker(void*unused){
    if(received==1&&incoming_len>=4&&!memcmp(incoming,"LRC2",4)){
     int result=fc_receive(&control,incoming,incoming_len,ms(),3u,reply);
     if(result){uint32_t toa=0;int rc=lref_port_tx(reply,sizeof(reply),&toa);if(!rc){__atomic_fetch_add(&control_ack_submitted,1,__ATOMIC_RELAXED);uint64_t stop=ms()+toa+1500;int done=0;while(ms()<stop){done=lref_port_tx_done();worker_progress_step();if(done)break;vTaskDelay(pdMS_TO_TICKS(5)+1);}if(done==1)__atomic_fetch_add(&control_ack_done,1,__ATOMIC_RELAXED);else rc=-1;}if(rc){__atomic_fetch_add(&control_ack_failed,1,__ATOMIC_RELAXED);lref_port_off();__atomic_store_n(&running,-1,__ATOMIC_RELEASE);}}
-   }else if(received==-1)__atomic_store_n(&running,-1,__ATOMIC_RELEASE);
+   }else if(received==1&&incoming_len>=4&&!memcmp(incoming,"LRC3",4)){
+     uint8_t reply3[FC_SEND_FRAME];int result=fc_receive_send(&control,incoming,incoming_len,ms(),reply3);
+     if(result){uint32_t toa=0;int rc=lref_port_tx(reply3,sizeof(reply3),&toa);if(!rc){__atomic_fetch_add(&control_ack_submitted,1,__ATOMIC_RELAXED);uint64_t stop=ms()+toa+1500;int done=0;while(ms()<stop){done=lref_port_tx_done();worker_progress_step();if(done)break;vTaskDelay(pdMS_TO_TICKS(5)+1);}if(done==1)__atomic_fetch_add(&control_ack_done,1,__ATOMIC_RELAXED);else rc=-1;}if(rc){__atomic_fetch_add(&control_ack_failed,1,__ATOMIC_RELAXED);lref_port_off();__atomic_store_n(&running,-1,__ATOMIC_RELEASE);}}
+    }else if(received==-1)__atomic_store_n(&running,-1,__ATOMIC_RELEASE);
    if(received!=0&&__atomic_load_n(&running,__ATOMIC_ACQUIRE)==2&&lref_port_listen())__atomic_store_n(&running,-1,__ATOMIC_RELEASE);
    frame_job job;if(__atomic_load_n(&running,__ATOMIC_ACQUIRE)==2&&xQueueReceive(frames,&job,0)==pdTRUE){
     if(job.generation!=applied_generation){__atomic_fetch_add(&skipped,1,__ATOMIC_RELAXED);continue;}
@@ -218,6 +223,7 @@ static int lref_band_ok(const lref_config*c){
 }
 static int overlay_i32(cJSON*j,const char*key,int32_t*out){cJSON*v=cJSON_GetObjectItemCaseSensitive(j,key);if(!v)return 0;if(!cJSON_IsNumber(v))return -1;double d=v->valuedouble;if(d<-128||d>127)return -1;*out=(int32_t)d;return 1;}
 static int valid(const lref_config*c){return c->magic==0x3146524c&&c->role<=3&&c->period>=1000&&c->period<=3600000&&c->jitter<=1000&&c->jitter<=c->period/4&&lref_band_ok(c)&&c->sf>=7&&c->sf<=12&&c->cr>=5&&c->cr<=8&&c->preamble>=8&&c->preamble<=64&&(c->sync==18||c->sync==52)&&c->start<=1&&c->period>=lref_toa(c,208)+100+c->jitter;}
+void lora_ref_set_send_handler(int (*fn)(const uint8_t[6],const uint8_t*,size_t,uint32_t*)){fc_set_send_handler(&control,fn);}
 void lora_ref_init(mid_id self,uint32_t boot){identity=self;own_boot=boot;fc_init(&control,self.mac,boot);nvs_handle_t h;lref_config saved;size_t size=sizeof(saved);if(nvs_open("lr_ref",NVS_READONLY,&h)==ESP_OK){esp_err_t r=nvs_get_blob(h,"cfg",&saved,&size);nvs_close(h);if(r==ESP_OK&&size==sizeof(saved)&&valid(&saved)){cfg=saved;}}
  generation=1;boot_suppressed=!cfg.start&&cfg.role!=0;__atomic_store_n(&watch_requested,cfg.role!=0&&!boot_suppressed,__ATOMIC_RELEASE);due=ms()+1000+((boot^((uint32_t)self.mac[4]<<8)^self.mac[5])%cfg.period);lref_recovery_reset(&task_recovery);if(spawn_worker(NULL)){running=-1;lref_recovery_fault(&task_recovery,ms());}
 }
