@@ -23,6 +23,9 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 LRN1_STATES = ("lost", "heard", "bidirectional")
 STALE_AFTER_MS = 30000         # a node silent this long is shown as stale
+# A node silent longer than this is no longer part of the topology. Stale keeps a node
+# visible for half a minute; retention is about not replaying yesterday's fleet.
+RETENTION_MS = 300000            # 5 min default
 GATEWAY_OBSERVE_S = 30      # a gateway silent this long is not observed
 
 KNOWN_GATEWAYS = {"b827ebfffe32e2c1": "RHF2S008", "a4f00fe57b830000": "E870L-470"}   # friendly names only; identity comes from the wire
@@ -381,10 +384,15 @@ class Topology:
                 labels.setdefault(self.gateway_eui, self.gateway_name())
             now = time.time()
             rows = []
+            expired = []
             for observer, rec in self.reports.items():
                 item = json.loads(json.dumps(rec))
                 seen = self.last_rx_by.get(observer)
-                item["pc_receive_age_ms"] = int((now - seen) * 1000) if seen else 0
+                # Drop nodes that stopped reporting instead of replaying them forever.
+                if not seen or (now - seen) * 1000 > RETENTION_MS:
+                    expired.append(observer)
+                    continue
+                item["pc_receive_age_ms"] = int((now - seen) * 1000)
                 for block in ('status', 'gps'):
                     stamp = item.get(block + '_received_at_ms')
                     item[block + '_age_ms'] = max(0, int(now * 1000) - stamp) if stamp is not None else None
@@ -399,6 +407,11 @@ class Topology:
                                    last_interval_ms=intervals[-1], max_interval_ms=max(intervals))
                 item['uplink_quality'] = quality
                 rows.append(item)
+            # forget the expired observers for good
+            for observer in expired:
+                self.reports.pop(observer, None)
+                self.last_rx_by.pop(observer, None)
+                self.uplink_samples.pop(observer, None)
             return {
                 "schema": "lora.topology.v1",
                 "source": "gateway_udp_lrn1",
@@ -414,6 +427,7 @@ class Topology:
                     # us; without these fields it reports "receiving" but is never selected.
                     "gateway_observed": bool(self.worker_state == 'running' and self.last_gateway
                                               and (now - self.last_gateway) <= GATEWAY_OBSERVE_S),
+                    "retention_ms": RETENTION_MS,
                     "gateway_last_pull_age_ms": int((now - self.last_gateway) * 1000)
                                                  if self.last_gateway else None,
                     "identity_verified": bool(self.gateway_eui),
