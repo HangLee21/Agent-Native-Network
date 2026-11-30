@@ -1,3 +1,4 @@
+#include <stdio.h>
 /* LRN1 frame builder: capacity-bounded rows plus two optional health blocks. */
 #include <string.h>
 #include "lrn1_frame.h"
