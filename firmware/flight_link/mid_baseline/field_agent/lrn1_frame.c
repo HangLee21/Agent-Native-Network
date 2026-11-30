@@ -73,6 +73,7 @@ static void write_status(uint8_t* b, const lrn1_status* s) {
 	b[17] = s->serial_errors;
 	b[18] = s->battery_pct;
 	b[19] = s->wifi_channel;	/* first of the reserved bytes */
+	put(b + 20, s->host_wifi_suffix, 4);	/* last of the reserved bytes */
 }
 
 /* 20 bytes. Bytes 18..19 stay zero. */

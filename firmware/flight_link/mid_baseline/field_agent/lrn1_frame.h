@@ -70,6 +70,9 @@ typedef struct {
 	 * not reported by every IDF build, so the value the mesh actually runs on is what the
 	 * receiver needs: it explains why nodes stop hearing each other. */
 	uint8_t wifi_channel;   /* 1..14, 0 = unknown */
+	/* Bytes 20..23: low 4 bytes of the Pi WiFi adapter MAC, 0 = no adapter.
+	 * The gateway folds wifi-host neighbour rows back onto the node identity with it. */
+	uint32_t host_wifi_suffix;
 } lrn1_status;
 
 #define LRN1_RST_UNKNOWN 0u

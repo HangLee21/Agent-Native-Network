@@ -58,6 +58,9 @@ static int active,radio,wifi_ready,waiting,stopping,locked;
  * accepted and stored, and reports as pending until that backend is built. */
 static char link_mode[8]="espnow";
 static int neighbor_report_applied,neighbor_report_dropped;
+/* Low 4 bytes of the Pi WiFi adapter MAC, reported by host_identity. Zero means no
+ * adapter is attached: the node then behaves exactly as before, ESP-NOW only. */
+static uint32_t host_wifi_suffix;static int host_wifi_valid;
 static int link_mode_loaded;
 static void link_mode_load(void){
  if(link_mode_loaded)return;
@@ -167,6 +170,7 @@ void lrn1_platform_status(lrn1_status* s){
  /* The ESP-NOW channel the mesh actually runs on. The driver does not report a per-packet
   * channel for ESP-NOW, so this is the only reliable channel value we have. */
  s->wifi_channel=channel;
+ s->host_wifi_suffix=host_wifi_valid?host_wifi_suffix:0u;
  /* Routing health: an operator asking "is the mesh keeping up" wants these three. */
  { unsigned used=0;for(unsigned i=0;i<SR_ROUTES;i++)if(router.routes[i].used)used++;
    s->routes=(uint8_t)(used>255u?255u:used); }
@@ -410,7 +414,13 @@ static void command(const char*line,int len){if(!link_mode_loaded)link_mode_load
       uint32_t rssi=0;int rr=-127;if(!u32(row,"rssi",&rssi)){rr=(int)(int32_t)rssi;}if(nd_host_report(&neighbors,id,boot,(uint8_t)src,rr,now)){dropped++;}else{applied++;}
      }
      neighbor_report_applied=applied;neighbor_report_dropped=dropped;ok=1;
-    }else if(!strcmp(cmd,"deploy")){
+}else if(!strcmp(cmd,"host_identity")){
+     mid_id wifi;const char*text=str(j,"wifi_mac");
+     if(!text||parse_id(text,&wifi)){why="invalid_wifi_mac";goto reply;}
+     host_wifi_suffix=((uint32_t)wifi.mac[2]<<24)|((uint32_t)wifi.mac[3]<<16)|((uint32_t)wifi.mac[4]<<8)|wifi.mac[5];
+     host_wifi_valid=1;cJSON_AddNumberToObject(res,"host_wifi_suffix",host_wifi_suffix);ok=1;
+    }
+else if(!strcmp(cmd,"deploy")){
   if(have_discovery||discovery_fault){why="discovery_present_clear_first";goto reply;}
   if(active||radio||waiting||locked){why="busy_or_locked";goto reply;}
   mid_deployment proposed={0};uint8_t bytes[MID_DEPLOYMENT_BYTES];const char*id=str(j,"profile_id");cJSON*auto_value=cJSON_GetObjectItemCaseSensitive(j,"autostart");
