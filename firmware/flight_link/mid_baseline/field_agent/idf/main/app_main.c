@@ -426,7 +426,11 @@ static void command(const char*line,int len){if(!link_mode_loaded)link_mode_load
       mid_id id;uint32_t boot=0;
       if(!cJSON_IsString(cJSON_GetObjectItemCaseSensitive(row,"mac"))||parse_id(str(row,"mac"),&id)){dropped++;continue;}
       (void)u32(row,"boot",&boot);
-      uint32_t rssi=0;int rr=-127;if(!u32(row,"rssi",&rssi)){rr=(int)(int32_t)rssi;}if(nd_host_report(&neighbors,id,boot,(uint8_t)src,rr,now)){dropped++;}else{applied++;}
+      cJSON*_rj=cJSON_GetObjectItemCaseSensitive(row,"rssi");int rr=-127;
+      /* RSSI is negative: u32() cannot read it, and a failed parse left the -127 sentinel
+       * in the row, so every WiFi neighbour looked like it had no signal at all. */
+      if(cJSON_IsNumber(_rj)){int _v=_rj->valueint;if(_v<=0&&_v>=-120)rr=_v;}
+      if(nd_host_report(&neighbors,id,boot,(uint8_t)src,rr,now)){dropped++;}else{applied++;}
      }
      neighbor_report_applied=applied;neighbor_report_dropped=dropped;ok=1;
 }else if(!strcmp(cmd,"host_identity")){

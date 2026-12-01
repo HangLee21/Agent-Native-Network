@@ -425,20 +425,22 @@ class Topology:
                 self.uplink_samples.pop(observer, None)
             # Fold a wifi-host row onto the node that owns that adapter: the USB adapter has
             # its own MAC, so without this the same board shows up twice in the viewer.
+            # Neighbour rows live under item["report"]; older payloads kept them on the item.
             suffix_map = {}
             for _observer, _rec in self.reports.items():
-                _st = _rec.get("status") or {}
+                _st = (_rec.get("report") or {}).get("status") or _rec.get("status") or {}
                 _sfx = _st.get("host_wifi_suffix") or 0
                 if _sfx:
                     suffix_map["%08x" % _sfx] = _observer
             for _item in rows:
+                _host = _item.get("report") if isinstance(_item.get("report"), dict) else _item
                 _kept = []
                 _seen = {}
-                for _nb in _item.get("neighbors") or []:
+                for _nb in _host.get("neighbors") or []:
                     _raw = _nb.get("peer_mac_raw") or _nb.get("peer_id") or ""
                     _key = _raw.replace(":", "")
                     _owner = suffix_map.get(_key[4:]) if len(_key) == 12 else None
-                    if _owner and _raw[:8] != _owner[:8]:
+                    if _owner and _raw[:8].lower() != _owner[:8].lower():
                         _nb["peer_id"] = _owner
                         _nb["link_source"] = "wifi_host"
                     _pid = _nb.get("peer_id")
@@ -452,7 +454,7 @@ class Topology:
                         if _new is not None and (_old is None or _new > _old):
                             _kept[_kept.index(_prev)] = _nb
                             _seen[_pid] = _nb
-                _item["neighbors"] = _kept
+                _host["neighbors"] = _kept
             return {
                 "schema": "lora.topology.v1",
                 "source": "gateway_udp_lrn1",

@@ -47,13 +47,21 @@ static void write_row(uint8_t* base, unsigned slot, const nd_peer* p, const mt_n
 	}
 	/* One row per peer: keep whichever transport reports the stronger signal, so the
 	 * gateway and the viewer never have to merge two links for the same pair. */
-	if (p->host_valid && (!best || p->host_rssi > best_rssi)) {
+	/* A host reading is only usable inside -120..0 dBm; anything else means the adapter
+	 * had no measurement, and publishing it leaked a -127 sentinel into the viewer. */
+	if (p->host_valid && p->host_rssi <= 0 && p->host_rssi >= -120 &&
+	    (!best || p->host_rssi > best_rssi)) {
 		best = 2;
 		best_rssi = p->host_rssi;
-		r[11] |= 2;
-		r[16] = (uint8_t)(int8_t)p->host_rssi;
 	}
-	if (best) r[18] = best == 2 ? 1 : (p->src == 2 ? 2 : 0);
+	if (best) {
+		r[11] |= 2;
+		r[16] = (uint8_t)(int8_t)best_rssi;
+		r[18] = best == 2 ? 1u : (p->src == 2 ? 2u : 0u);
+	} else if (p->host_valid) {
+		/* Proven by the adapter but without a usable signal reading: still a WiFi link. */
+		r[18] = 1u;
+	}
 }
 
 /* 24 bytes. Bytes 20..23 stay zero for future fields. */
