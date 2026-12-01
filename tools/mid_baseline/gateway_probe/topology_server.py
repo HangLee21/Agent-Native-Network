@@ -518,6 +518,7 @@ def claim_port(port):
 def udp_loop(topology, port, stop, *, socket_factory=None):
     """Own the UDP socket, rebuilding it after errors without restarting HTTP."""
     delay = 0.25
+    last_pull = 0.0
     while not stop.is_set():
         sock = None
         try:
@@ -537,6 +538,15 @@ def udp_loop(topology, port, stop, *, socket_factory=None):
                 topology.worker_state = 'running'
                 topology.worker_error = None
             while not stop.is_set():
+                now_t = time.time()
+                if topology.gateway_addr is not None and topology.gateway_eui and now_t - last_pull >= 10.0:
+                    last_pull = now_t
+                    # PULL_DATA window: without this keepalive the gateway silently drops every
+                    # PULL_RESP we send, so a downlink command never reaches the air.
+                    try:
+                        sock.sendto(bytes([2, 0, 0, 2]) + bytes.fromhex(topology.gateway_eui), topology.gateway_addr)
+                    except (OSError, ValueError):
+                        pass
                 try:
                     data, addr = sock.recvfrom(65535)
                 except socket.timeout:
