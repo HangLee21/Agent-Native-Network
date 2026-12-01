@@ -53,11 +53,14 @@ class Declared:
         for entry in links:
             a, b, up = entry[0], entry[1], bool(entry[2]) if len(entry) > 2 else True
             rssi = float(entry[3]) if len(entry) > 3 else -55.0
+            direction = entry[4] if len(entry) > 4 else "<>"
             ma, mb = by_label.get(a), by_label.get(b)
             if not ma or not mb or not up:
                 continue
-            table[ma][mb] = rssi
-            table[mb][ma] = rssi
+            if direction in ("<>", "a>b", "both"):
+                table[ma][mb] = rssi
+            if direction in ("<>", "b>a", "both"):
+                table[mb][ma] = rssi
         self.neighbours = table
 
     def path(self, src_label: str, dst_label: str) -> list[str] | None:
@@ -117,8 +120,8 @@ class Player:
         self.delivered = 0
         self.lost = 0
         self.seq = 0
-        self.path_before: list[str] = []
-        self.path_after: list[str] = []
+        self.flow_paths: dict[tuple[str, str], dict] = {}
+
         self.first_delivery_ms: int | None = None
 
     # -- timeline ----------------------------------------------------------
@@ -140,7 +143,7 @@ class Player:
         declared = Declared.build(self.script.nodes, [])
         index = 0
         duration_ms = int(float(self.script.timeline[-1].get("at_s", 0)) * 1000) + 30_000
-        traffic = {"from": "A", "to": "B"}
+        traffic = [{"from": "A", "to": "B"}]
         while self.clock.now_ms <= duration_ms:
             index = self._apply_due(declared, index)
             step_now = _active_step(self.script.timeline, self.clock.now_ms)
@@ -158,23 +161,24 @@ class Player:
         if self.lrn1:
             for node in declared.nodes.values():
                 self.lrn1.push(encode_lrn1(node, declared, self.clock.now_ms, self.seq, with_status=True, with_gps=True))
-        src, dst = traffic.get("from", "A"), traffic.get("to", "B")
-        path = declared.path(src, dst)
-        self.seq += 1
-        self.sent += 1
-        labels = [declared.nodes[m].label for m in path] if path else []
-        if path:
-            self.delivered += 1
-            if self.first_delivery_ms is None:
-                self.first_delivery_ms = self.clock.now_ms
-            if not self.path_before:
-                self.path_before = labels
-            elif labels != self.path_before:
-                self.path_after = labels
-            self._push(declared, path, src, dst, delivered=True)
-        else:
-            self.lost += 1
-            self._push(declared, [], src, dst, delivered=False)
+        flows = traffic if isinstance(traffic, list) else [traffic]
+        for flow in flows:
+            src, dst = flow.get("from", "A"), flow.get("to", "B")
+            path = declared.path(src, dst)
+            self.seq += 1
+            self.sent += 1
+            labels = [declared.nodes[m].label for m in path] if path else []
+            if path:
+                self.delivered += 1
+                if self.first_delivery_ms is None:
+                    self.first_delivery_ms = self.clock.now_ms
+                entry = self.flow_paths.setdefault((src, dst), {"from": src, "to": dst, "before": labels})
+                if labels != entry["before"]:
+                    entry["after"] = labels
+                self._push(declared, path, src, dst, delivered=True)
+            else:
+                self.lost += 1
+                self._push(declared, [], src, dst, delivered=False)
 
     def _push(self, declared: Declared, path: list[str], src: str, dst: str, *, delivered: bool) -> None:
         if not self.records:
@@ -199,7 +203,11 @@ class Player:
             "name": self.script.name,
             "sent": self.sent, "delivered": self.delivered, "lost": self.lost,
             "first_delivery_ms": self.first_delivery_ms,
-            "path_before": self.path_before, "path_after": self.path_after,
+            "flows": [
+                {"from": e["from"], "to": e["to"],
+                 "before": e["before"], "after": e.get("after")}
+                for e in self.flow_paths.values()
+            ],
             "events": [{"at_ms": at, "detail": text} for at, text in self.events],
         }
 

@@ -36,8 +36,10 @@ def main(argv=None) -> int:
     print("发包 %d / 送达 %d / 丢失 %d" % (result["sent"], result["delivered"], result["lost"]))
     first = result["first_delivery_ms"]
     print("首次送达: %s" % ("%.1fs" % (first / 1000.0) if first is not None else "未送达"))
-    print("路径: %s  ->  %s" % (" -> ".join(result["path_before"]) or "-",
-                               " -> ".join(result["path_after"]) or "-"))
+    for flow in result["flows"]:
+        after = flow.get("after")
+        tail = ("  ->  " + " -> ".join(after)) if after else ""
+        print("路径 %s->%s: %s%s" % (flow["from"], flow["to"], " -> ".join(flow["before"]), tail))
     print("-" * 68)
     for event in result["events"]:
         print("  %6.1fs  %s" % (event["at_ms"] / 1000.0, event["detail"]))
