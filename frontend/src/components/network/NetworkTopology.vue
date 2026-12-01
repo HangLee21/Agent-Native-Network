@@ -139,7 +139,7 @@ onBeforeUnmount(up)
       <div v-if="layout === 'manual'" class="drag-note">{{ t('拖动节点调整布局，空白处平移，滚轮缩放。') }}</div>
     </div>
     <div class="legend" data-test="link-evidence-legend"><span><i class="sample-key" />{{ t('新鲜链路') }}</span><span><i class="impaired-key" />{{ t('暂时失效') }}</span><span><i class="hidden-key">×</i>{{ t('断开不绘制') }}</span><span data-test="source-espnow"><i class="sample-key" />ESP-NOW {{ sourceCounts.espnow }}</span><span data-test="source-wifi"><i class="hidden-key">W</i>{{ t('WiFi 网卡') }} {{ sourceCounts.wifi_host }}</span><small>{{ t('箭头：发送方 → 接收报告者') }}</small></div>
-    <p class="link-recency-note" data-test="link-recency-note">{{ t('新鲜按近期采样判断，不证明当前互通；明确断开不画，软失效最多保留10秒。') }}<span v-if="linkFilter !== 'wifi'"> {{ t('LoRa 仅为采集上行，不参与节点间分组。') }}</span></p>
+    <p class="link-recency-note" data-test="link-recency-note">{{ t('按最近采样判断新鲜度，断开的链路不绘制。') }}<span v-if="linkFilter !== 'wifi'"> {{ t('LoRa 仅为采集上行，不参与节点间分组。') }}</span></p>
     <p v-if="interrupted || snapshot.receiver.state === 'unavailable'" class="observer-note" role="status">{{ t('观测中断：图中失效或隐藏不等于确认物理断网。') }}</p>
   </section>
 </template>
