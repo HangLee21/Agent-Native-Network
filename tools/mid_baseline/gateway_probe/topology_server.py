@@ -95,6 +95,37 @@ def decode_receipt(raw):
             raise ValueError("not an LRA3 receipt")
         if crc != zlib.crc32(raw[:-4]):
             raise ValueError("LRA3 CRC")
+            # Fold a wifi-host row onto the node that owns that adapter: the USB adapter has
+            # its own MAC, so without this the same board shows up twice in the viewer.
+            suffix_map = {}
+            for observer, rec in self.reports.items():
+                st = rec.get('status') or {}
+                sfx = st.get('host_wifi_suffix') or 0
+                if sfx:
+                    suffix_map['%08x' % sfx] = mac_text(bytes.fromhex(observer.replace(':', '')))
+            for item in rows:
+                kept = []
+                seen_peer = {}
+                for nb in item.get('neighbors') or []:
+                    raw = nb.get('peer_mac_raw') or nb.get('peer_id') or ''
+                    key = raw.replace(':', '')
+                    owner = suffix_map.get(key[4:]) if len(key) == 12 else None
+                    if owner and raw[:8] != owner[:8]:
+                        nb['peer_id'] = owner
+                        nb['link_source'] = 'wifi_host'
+                    pid = nb.get('peer_id')
+                    prev = seen_peer.get(pid)
+                    if prev is None:
+                        seen_peer[pid] = nb
+                        kept.append(nb)
+                    else:
+                        # keep the stronger signal, and prefer the host link on a tie
+                        old = prev.get('rssi_dbm')
+                        new = nb.get('rssi_dbm')
+                        if new is not None and (old is None or new > old):
+                            kept[kept.index(prev)] = nb
+                            seen_peer[pid] = nb
+                item['neighbors'] = kept
         return {
             "target": mac_text(mac), "target_boot": boot, "report_seq": seq,
             "cmd_id": "%016x" % ident, "operation": "send",
@@ -301,6 +332,8 @@ class Topology:
             for i in range(rows):
                 row = raw[44 + 20 * i:44 + 20 * (i + 1)]
                 record["report"]["neighbors"].append({
+                    "frame_rows": rows,
+                    "peer_mac_raw": mac_text(row[0:6]),
                     "peer_id": mac_text(row[0:6]),
                     "peer_boot": struct.unpack("<I", row[6:10])[0],
                     # The viewer compares this field against the strings below, so emitting the raw
@@ -337,6 +370,9 @@ class Topology:
                     "serial_errors": raw[b + 17],
                     "battery_pct": raw[b + 18],
                     "wifi_channel": raw[b + 19] or None,
+                    # Bytes 20..23: low 4 bytes of the Pi WiFi adapter MAC (0 = no adapter).
+                    "host_wifi_suffix": struct.unpack("<I", raw[b + 20:b + 24])[0],
+                    "status_raw_hex": raw[b:b + 24].hex(),
                 }
                 record["report"]["status"] = record["status"]
                 offset += 24

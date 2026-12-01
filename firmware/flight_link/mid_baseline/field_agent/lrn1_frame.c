@@ -104,7 +104,9 @@ unsigned lrn1_build(nd_node* n, mt_node* m, uint64_t now, int (*allowed)(mid_id)
 	unsigned idx[ND_PEERS], eligible = 0;
 	for (unsigned i = 0; i < ND_PEERS; i++) {
 		nd_peer* p = &n->peers[i];
-		if (!p->used || !p->boot) continue;
+		/* A host-reported peer has no boot id: the USB adapter sees a MAC, not the node's
+		 * boot counter. ESP-NOW peers always carry one, so a zero here means host WiFi. */
+		if (!p->used) continue;
 		if (allowed && !allowed(p->id)) continue;
 		idx[eligible++] = i;
 	}

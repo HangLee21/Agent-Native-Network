@@ -62,8 +62,21 @@ static char link_mode[8]="espnow";
 static int neighbor_report_applied,neighbor_report_dropped;
 /* Low 4 bytes of the Pi WiFi adapter MAC, reported by host_identity. Zero means no
  * adapter is attached: the node then behaves exactly as before, ESP-NOW only. */
-static uint32_t host_wifi_suffix;static int host_wifi_valid;
-static int link_mode_loaded;
+static uint32_t host_wifi_suffix;static int host_wifi_valid,host_wifi_loaded;
+/* The USB adapter MAC lives in NVS: every time the Pi opens the serial port the ESP32
+ * resets, so a RAM-only copy would be lost before the next status frame goes out. */
+static void host_wifi_load(void){
+ if(host_wifi_loaded){return;}
+ host_wifi_loaded=1;
+ nvs_handle_t h;if(nvs_open("link",NVS_READONLY,&h)!=ESP_OK)return;
+ uint32_t v=0;if(nvs_get_u32(h,"wifi_suffix",&v)==ESP_OK&&v){host_wifi_suffix=v;host_wifi_valid=1;}
+ nvs_close(h);
+}
+static int host_wifi_save(uint32_t v){
+ nvs_handle_t h;if(nvs_open("link",NVS_READWRITE,&h)!=ESP_OK)return -1;
+ esp_err_t r=nvs_set_u32(h,"wifi_suffix",v);if(r==ESP_OK)r=nvs_commit(h);nvs_close(h);
+ return r==ESP_OK?0:-1;
+}static int link_mode_loaded;
 static void link_mode_load(void){
  if(link_mode_loaded)return;
  link_mode_loaded=1;
@@ -363,7 +376,7 @@ static void lora_send_tick(void){
  while(xQueueReceive(lora_send_queue,&job,0)==pdTRUE){mid_id dst;memcpy(dst.mac,job.dst,6);(void)field_submit(dst,job.payload,job.len);}
 }
 static int target_boot_find(mid_id dst,uint32_t*value,uint32_t*age,const char**source){uint64_t now=millis();nd_peer*p=nd_find(&neighbors,dst);if(p&&nd_state(p,now)==2){*value=p->boot;*age=(uint32_t)(now-p->ack);*source="direct_confirmed";return 0;}if(!bc_get(&observed_boots,dst.mac,now,value,age)){*source="observed_origin";return 0;}return -1;}
-static void command(const char*line,int len){if(!link_mode_loaded)link_mode_load();
+static void command(const char*line,int len){if(!link_mode_loaded)link_mode_load();host_wifi_load();
  cJSON*j=NULL,*res=NULL;const char*cmd=NULL,*nonce=NULL,*why="invalid_command",*boot_source=NULL;int ok=0;uint32_t submitted_seq=0,reliable_id=0,reliable_dst_boot=0,boot_age=0;mid_id submitted_dst={{0}};const char*end=NULL;
  if(len>0&&len<=SERIAL_MAX)j=cJSON_ParseWithLengthOpts(line,(size_t)len+1,&end,true);
  if(!cJSON_IsObject(j))goto reply;
@@ -420,7 +433,7 @@ static void command(const char*line,int len){if(!link_mode_loaded)link_mode_load
      mid_id wifi;const char*text=str(j,"wifi_mac");
      if(!text||parse_id(text,&wifi)){why="invalid_wifi_mac";goto reply;}
      host_wifi_suffix=((uint32_t)wifi.mac[2]<<24)|((uint32_t)wifi.mac[3]<<16)|((uint32_t)wifi.mac[4]<<8)|wifi.mac[5];
-     host_wifi_valid=1;cJSON_AddNumberToObject(res,"host_wifi_suffix",host_wifi_suffix);ok=1;
+     host_wifi_valid=1;(void)host_wifi_save(host_wifi_suffix);cJSON_AddNumberToObject(res,"host_wifi_suffix",host_wifi_suffix);cJSON_AddNumberToObject(res,"saved",host_wifi_save(host_wifi_suffix)==0);ok=1;
     }
 else if(!strcmp(cmd,"deploy")){
   if(have_discovery||discovery_fault){why="discovery_present_clear_first";goto reply;}

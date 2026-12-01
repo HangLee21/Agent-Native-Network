@@ -65,7 +65,9 @@ int nd_host_report(nd_node* n, mid_id id, uint32_t boot, uint8_t src, int rssi, 
 		p->id = id;
 		p->used = 1;
 	}
-	if (boot) p->boot = boot;
+	/* The adapter cannot see the node's boot counter. Store a placeholder so every other
+	 * piece of peer logic (eligibility, hello replacement, dedup) treats the row normally. */
+	p->boot = boot ? boot : 1u;
 	p->src = src;
 	p->host_rssi = (int8_t)rssi;
 	p->host_valid = (rssi >= -127 && rssi <= 0);
