@@ -95,37 +95,6 @@ def decode_receipt(raw):
             raise ValueError("not an LRA3 receipt")
         if crc != zlib.crc32(raw[:-4]):
             raise ValueError("LRA3 CRC")
-            # Fold a wifi-host row onto the node that owns that adapter: the USB adapter has
-            # its own MAC, so without this the same board shows up twice in the viewer.
-            suffix_map = {}
-            for observer, rec in self.reports.items():
-                st = rec.get('status') or {}
-                sfx = st.get('host_wifi_suffix') or 0
-                if sfx:
-                    suffix_map['%08x' % sfx] = mac_text(bytes.fromhex(observer.replace(':', '')))
-            for item in rows:
-                kept = []
-                seen_peer = {}
-                for nb in item.get('neighbors') or []:
-                    raw = nb.get('peer_mac_raw') or nb.get('peer_id') or ''
-                    key = raw.replace(':', '')
-                    owner = suffix_map.get(key[4:]) if len(key) == 12 else None
-                    if owner and raw[:8] != owner[:8]:
-                        nb['peer_id'] = owner
-                        nb['link_source'] = 'wifi_host'
-                    pid = nb.get('peer_id')
-                    prev = seen_peer.get(pid)
-                    if prev is None:
-                        seen_peer[pid] = nb
-                        kept.append(nb)
-                    else:
-                        # keep the stronger signal, and prefer the host link on a tie
-                        old = prev.get('rssi_dbm')
-                        new = nb.get('rssi_dbm')
-                        if new is not None and (old is None or new > old):
-                            kept[kept.index(prev)] = nb
-                            seen_peer[pid] = nb
-                item['neighbors'] = kept
         return {
             "target": mac_text(mac), "target_boot": boot, "report_seq": seq,
             "cmd_id": "%016x" % ident, "operation": "send",
@@ -454,6 +423,36 @@ class Topology:
                 self.reports.pop(observer, None)
                 self.last_rx_by.pop(observer, None)
                 self.uplink_samples.pop(observer, None)
+            # Fold a wifi-host row onto the node that owns that adapter: the USB adapter has
+            # its own MAC, so without this the same board shows up twice in the viewer.
+            suffix_map = {}
+            for _observer, _rec in self.reports.items():
+                _st = _rec.get("status") or {}
+                _sfx = _st.get("host_wifi_suffix") or 0
+                if _sfx:
+                    suffix_map["%08x" % _sfx] = _observer
+            for _item in rows:
+                _kept = []
+                _seen = {}
+                for _nb in _item.get("neighbors") or []:
+                    _raw = _nb.get("peer_mac_raw") or _nb.get("peer_id") or ""
+                    _key = _raw.replace(":", "")
+                    _owner = suffix_map.get(_key[4:]) if len(_key) == 12 else None
+                    if _owner and _raw[:8] != _owner[:8]:
+                        _nb["peer_id"] = _owner
+                        _nb["link_source"] = "wifi_host"
+                    _pid = _nb.get("peer_id")
+                    _prev = _seen.get(_pid)
+                    if _prev is None:
+                        _seen[_pid] = _nb
+                        _kept.append(_nb)
+                    else:
+                        _old = _prev.get("rssi_dbm")
+                        _new = _nb.get("rssi_dbm")
+                        if _new is not None and (_old is None or _new > _old):
+                            _kept[_kept.index(_prev)] = _nb
+                            _seen[_pid] = _nb
+                _item["neighbors"] = _kept
             return {
                 "schema": "lora.topology.v1",
                 "source": "gateway_udp_lrn1",

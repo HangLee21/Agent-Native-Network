@@ -23,7 +23,9 @@ const frame = computed(() => props.frame ?? projector.project(props.snapshot, pr
 // The receiver is the anchor of every uplink edge, so it must stay on screen even in
 // the Wi-Fi-only view; filtering it out made the gateway vanish whenever linkFilter was
 // 'wifi', which is also the default. Edge filtering below is unchanged.
-const graphNodes = computed(() => props.snapshot.nodes)
+// Hide nodes that never reported (reportedAt === null): they are inventory, not topology.
+// The gateway itself is kept because it anchors every uplink edge.
+const graphNodes = computed(() => props.snapshot.nodes.filter(n => n.role === 'gateway' || n.reportedAt !== null))
 const logical = computed(() => topologyLayout(graphNodes.value, frame.value.edges))
 const bounds = computed(() => props.layout === 'gps' ? { width: 980, height: 580 } : logical.value)
 const positions = computed(() => {

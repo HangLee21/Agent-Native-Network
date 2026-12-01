@@ -49,7 +49,11 @@ onMounted(() => void network.start(props.workspace))
 onBeforeUnmount(() => network.stop())
 const nodes = computed(() => network.displaySnapshot?.nodes.filter(n => {
   const matches = `${n.label} ${n.id} ${tagLabel(n.tag ?? 'node')} ${n.binding?.id ?? ''}`.toLowerCase().includes(search.value.toLowerCase().trim())
-  return matches && (filter.value === 'all' || nodeState(n, network.snapshot!, network.now, network.interrupted) === filter.value)
+  const state = nodeState(n, network.snapshot!, network.now, network.interrupted)
+  // A node that never reported is stale inventory, not a live member: listing it made a
+  // board that was never powered look like part of the fleet.
+  if (state === 'unknown') return false
+  return matches && (filter.value === 'all' || state === filter.value)
 }) ?? [])
 const node = computed(() => network.displaySnapshot?.nodes.find(n => n.id === selected.value))
 const edge = computed(() => network.snapshot?.links.find(e => e.id === selectedLink.value))
