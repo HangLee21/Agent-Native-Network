@@ -48,3 +48,55 @@ python -m simulation.mobility.run --out simulation/outputs/mobility/timeline.jso
   演示前应先停掉真机或接受覆盖。
 - 目前只在单进程内推进时钟，没有实时模式；需要"看着它慢慢动"时，
   可以按 `TICK_MS` 加 sleep。
+
+## 指定链路模式（推荐用于演示）
+
+物理模型适合做基线，但演示时我们想要的是"**链路由我说了算**"。
+`link_script.py` + `play.py` 就是为此做的：链路表写死在脚本里，定时器负责推进。
+
+```bash
+python -m simulation.mobility.play simulation/mobility/scripts/relay_arrival.json
+python -m simulation.mobility.play simulation/mobility/scripts/relay_handover.json
+python -m simulation.mobility.play simulation/mobility/scripts/shortcut.json
+
+# 推到真实网关与 Studio，屏幕上就能看到这些链路和收包
+python -m simulation.mobility.play <脚本> --emit
+
+# 按真实时间播放（看着它变），--speed 2 表示两倍速
+python -m simulation.mobility.play <脚本> --emit --realtime --speed 2
+```
+
+### 脚本格式
+
+```json
+{
+  "name": "场景名",
+  "tick_ms": 1000,
+  "nodes": [{"id": "A", "mac": "...", "number": 1}],
+  "timeline": [
+    {"at_s": 0,  "links": [["A","B",false]], "traffic": {"from":"A","to":"B"}},
+    {"at_s": 24, "links": [["A","C",true,-62],["C","B",true,-58]]}
+  ]
+}
+```
+
+- `links` 的每一项：`[节点1, 节点2, 是否连通, RSSI(可选)]`
+- 每个时间点的 `links` 是**完整替换**，不是增量
+- `traffic` 指定这一阶段谁给谁发，路径由声明的图直接查出来
+- 没有物理模型、没有路由发现 —— **脚本就是唯一事实来源**
+
+### 三个现成脚本
+
+| 脚本 | 关键时间点 | 结果 |
+|---|---|---|
+| `relay_arrival.json` | 24s 起 A-C、C-B 通 | 57 发 / 33 达 / 24 丢，首次 24.0s，路径 A→C→B |
+| `relay_handover.json` | 42s 全断，53s A-D、D-B 通 | 84 发 / 73 达 / 11 丢，A→C→B → A→D→B |
+| `shortcut.json` | 38s 起 A-B 直连 | 69 发 / 69 达，A→C→B → A→B |
+
+### 和物理模型的区别
+
+| | `run.py`（物理） | `play.py`（指定链路） |
+|---|---|---|
+| 链路怎么来 | 距离 + 遮挡算出来 | **脚本写死** |
+| 适合 | 基线、可行性 | **演示、评审、录屏** |
+| 能否精确复现 | 改一点点就变 | **完全可复现** |
