@@ -45,7 +45,7 @@ function reset() {
   emit('track', null)
 }
 async function send() {
-  if (!ready.value || busy.value || !confirmed.value) return
+  if (!ready.value || busy.value) return
   busy.value = true; error.value = ''; events.value = []; path.value = [source.value]; phase.value = 'sending'
   emit('track', { origin: source.value, dst: destination.value, path: path.value, status: 'sending' })
   const requestId = 'inj-' + crypto.randomUUID().replace(/-/g, '').slice(0, 24)
@@ -104,8 +104,7 @@ async function pollEvents(boot: number, seq: number, since: number, sha: string)
       <label><span>{{ t('目的节点') }}</span><select v-model="destination" :disabled="busy || disabled"><option v-for="node in candidates.filter(n => n.id !== source)" :key="node.id" :value="node.id">{{ node.label }}</option></select></label>
       <div class="mode"><button type="button" :aria-pressed="mode === 'text'" :class="{ active: mode === 'text' }" @click="mode = 'text'">{{ t('文本') }}</button><button type="button" :aria-pressed="mode === 'hex'" :class="{ active: mode === 'hex' }" @click="mode = 'hex'">HEX</button></div>
       <label class="payload"><span>{{ mode === 'text' ? t('内容（UTF-8）') : t('内容（十六进制）') }}</span><input v-if="mode === 'text'" v-model="text" :disabled="busy || disabled" maxlength="120" spellcheck="false"><input v-else v-model="hex" :disabled="busy || disabled" :maxlength="maxBytes * 2" spellcheck="false"><small :class="{ over: bytes.length > maxBytes }">{{ bytes.length }} / {{ maxBytes }} B</small></label>
-      <label class="confirm"><input v-model="confirmed" type="checkbox" :disabled="busy || disabled"> {{ t('确认发送一包测试业务数据') }}</label>
-      <div class="actions"><button class="send" type="submit" :disabled="!ready || !confirmed || busy || disabled" data-test="packet-send">{{ busy ? t('传输中…') : t('发送并追踪') }}</button><button type="button" :disabled="busy" @click="reset">{{ t('清除') }}</button></div>
+      <div class="actions"><button class="send" type="submit" :disabled="!ready || busy || disabled" data-test="packet-send">{{ busy ? t('传输中…') : t('发送并追踪') }}</button><button type="button" :disabled="busy" @click="reset">{{ t('清除') }}</button></div>
     </form>
     <p v-if="error" class="error" role="alert">{{ error }}</p>
     <div v-if="injection" class="result" data-test="packet-result">

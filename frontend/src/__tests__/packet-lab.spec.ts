@@ -22,15 +22,13 @@ beforeEach(() => {
 afterEach(() => { vi.useRealTimers(); vi.restoreAllMocks(); vi.unstubAllGlobals() })
 
 describe('explicit UART packet lab', () => {
-  it('fails closed without a configured port and needs explicit confirmation', async () => {
+  it('fails closed without a configured port and enables send once configured', async () => {
     const network = useNetworkStore()
     const w = mount(PacketLab, { props: props() })
     expect(w.find('[data-test="packet-unconfigured"]').exists()).toBe(true)
     expect(w.find('[data-test="packet-send"]').attributes('disabled')).toBeDefined()
     network.injectInfo = { schema: 'network.inject.v1', configured: true, ports: [source(sample()).id], max_payload_bytes: 124, transport: 'uart', firmware_change_required: false, last: null, last_error: null }
     await flushPromises()
-    expect(w.find('[data-test="packet-send"]').attributes('disabled')).toBeDefined()
-    await w.find('.confirm input').setValue(true)
     expect(w.find('[data-test="packet-send"]').attributes('disabled')).toBeUndefined()
     w.unmount()
   })
@@ -53,7 +51,6 @@ describe('explicit UART packet lab', () => {
     })
     const w = mount(PacketLab, { props: props(s) })
     await w.find('.payload input').setValue('hi')
-    await w.find('.confirm input').setValue(true)
     await w.find('form').trigger('submit')
     await flushPromises()
     expect(send).toHaveBeenCalledWith(a.id, b.id, '6869', 'inj-000000000000000000000000')
@@ -79,7 +76,6 @@ describe('explicit UART packet lab', () => {
     expect(w.text()).toContain('LoRa DOWNLINK')
     expect(w.text()).toContain('经网关下发给源节点')
     await w.find('.payload input').setValue('hi')
-    await w.find('.confirm input').setValue(true)
     await w.find('form').trigger('submit')
     await flushPromises()
     expect(w.find('.timeline').text()).toContain('目的端已收到')
