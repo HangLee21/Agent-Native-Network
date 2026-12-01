@@ -188,6 +188,7 @@ static void worker(void*unused){
   if(__atomic_load_n(&running,__ATOMIC_ACQUIRE)==2){
    uint8_t incoming[208],reply[FC_FRAME];unsigned incoming_len=0;int rssi=0,snr=0;
    int received=lref_port_rx(incoming,&incoming_len,&rssi,&snr);
+   if(received!=0)__atomic_fetch_add(&rx_bad,1,__ATOMIC_RELAXED);   /* any 470M byte that reached the radio */
    if(received==1&&incoming_len>=4&&!memcmp(incoming,"LRC2",4)){
     int result=fc_receive(&control,incoming,incoming_len,ms(),3u,reply);
     if(result){uint32_t toa=0;int rc=lref_port_tx(reply,sizeof(reply),&toa);if(!rc){__atomic_fetch_add(&control_ack_submitted,1,__ATOMIC_RELAXED);uint64_t stop=ms()+toa+1500;int done=0;while(ms()<stop){done=lref_port_tx_done();worker_progress_step();if(done)break;vTaskDelay(pdMS_TO_TICKS(5)+1);}if(done==1)__atomic_fetch_add(&control_ack_done,1,__ATOMIC_RELAXED);else rc=-1;}if(rc){__atomic_fetch_add(&control_ack_failed,1,__ATOMIC_RELAXED);lref_port_off();__atomic_store_n(&running,-1,__ATOMIC_RELEASE);}}
