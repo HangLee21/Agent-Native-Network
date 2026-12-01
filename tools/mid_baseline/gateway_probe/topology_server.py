@@ -150,6 +150,7 @@ class Topology:
     def __init__(self):
         self.lock = threading.Lock()
         self.reports = {}          # observer mac -> decoded record
+        self.row_hist = {}         # observer mac -> {rows: count}
         self.retired_boots = {}    # observer mac -> previously observed boots
         self.uplink_samples = {}   # bounded accepted sequence and receive-time samples
         self.labels = {}
@@ -259,6 +260,11 @@ class Topology:
                 self.foreign += 1        # not our firmware: another node on this channel
                 return
             rows = raw[7]
+            try:
+                hist = self.row_hist.setdefault(raw[8:14].hex(), {})
+                hist[rows] = hist.get(rows, 0) + 1
+            except Exception:
+                pass
             flags = raw[6]
             has_status = bool(flags & 0x08)
             has_gps = bool(flags & 0x10)
@@ -464,6 +470,7 @@ class Topology:
                     "gateway_observed": bool(self.worker_state == 'running' and self.last_gateway
                                               and (now - self.last_gateway) <= GATEWAY_OBSERVE_S),
                     "retention_ms": RETENTION_MS,
+                    "row_hist": self.row_hist,
                     "gateway_last_pull_age_ms": int((now - self.last_gateway) * 1000)
                                                  if self.last_gateway else None,
                     "identity_verified": bool(self.gateway_eui),
