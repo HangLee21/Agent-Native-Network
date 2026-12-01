@@ -396,6 +396,26 @@ static void lora_send_tick(void){
  while(xQueueReceive(lora_send_queue,&job,0)==pdTRUE){mid_id dst;memcpy(dst.mac,job.dst,6);(void)field_submit(dst,job.payload,job.len);}
 }
 static int target_boot_find(mid_id dst,uint32_t*value,uint32_t*age,const char**source){uint64_t now=millis();nd_peer*p=nd_find(&neighbors,dst);if(p&&nd_state(p,now)==2){*value=p->boot;*age=(uint32_t)(now-p->ack);*source="direct_confirmed";return 0;}if(!bc_get(&observed_boots,dst.mac,now,value,age)){*source="observed_origin";return 0;}return -1;}
+/* LRC3 downlink: the gateway asks this node to originate a business packet. The frame
+ * parsing and receipts already live in flight_control.c; without this handler the
+ * command is acknowledged but nothing is sent, which is exactly what we observed. */
+static int lrc3_send(const uint8_t dst[6], const uint8_t* payload, size_t len, uint32_t* seq_out) {
+	mid_id target; memset(&target, 0, sizeof target); memcpy(target.mac, dst, 6);
+	if (!active || (!have_discovery && !node.have_table)) return -1;
+	if (!mid_unicast(target) || sequence == UINT32_MAX) return -1;
+	if (len > MID_PAYLOAD - 6) return -1;
+	mid_packet p = { .kind = 2, .ttl = 8, .origin = self, .boot = boot };
+	memcpy(p.body, dst, 6);
+	memcpy(p.body + 6, payload, len);
+	p.size = (uint16_t)(len + 6);
+	p.seq = ++sequence;
+	int ok = route_mode ? (sr_submit(&router, target, p.seq, p.body + 6, len, millis()) == 0)
+	                     : (data_packet(&p, 0) == 0);
+	if (!ok) return -1;
+	if (seq_out) *seq_out = p.seq;
+	return 0;
+}
+
 static void command(const char*line,int len){if(!link_mode_loaded)link_mode_load();host_wifi_load();filter_load();
  cJSON*j=NULL,*res=NULL;const char*cmd=NULL,*nonce=NULL,*why="invalid_command",*boot_source=NULL;int ok=0;uint32_t submitted_seq=0,reliable_id=0,reliable_dst_boot=0,boot_age=0;mid_id submitted_dst={{0}};const char*end=NULL;
  if(len>0&&len<=SERIAL_MAX)j=cJSON_ParseWithLengthOpts(line,(size_t)len+1,&end,true);
@@ -591,6 +611,7 @@ static void radio_heal(void){
 }
 void app_main(void){
  link_mode_load(); /* must be known before radio_start() picks a link radio */
+ lora_ref_set_send_handler(lrc3_send); /* gateway downlink -> real business packet */
  vTaskPrioritySet(NULL,5);esp_reset_reason_t reason=esp_reset_reason();hg_boot(&health_record,reason==ESP_RST_TASK_WDT?2:reason==ESP_RST_SW?1:0);__atomic_store_n(&health_restarts,health_record.count,__ATOMIC_RELEASE);if(!task_watchdog_config(health_record.count<HG_MAX_RESTARTS))main_wdt_registered=esp_task_wdt_add(NULL)==ESP_OK||esp_task_wdt_status(NULL)==ESP_OK;
  esp_err_t u=uart_driver_install(UART_NUM_0,4096,4096,16,&uart_events,0);if(u!=ESP_OK){printf("MID UART driver failure %d; no radio\n",(int)u);return;}if(uart_set_baudrate(UART_NUM_0,460800)!=ESP_OK){printf("MID UART baud failure; no radio\n");return;}uart_set_hw_flow_ctrl(UART_NUM_0,UART_HW_FLOWCTRL_DISABLE,0);uart_vfs_dev_use_driver(UART_NUM_0);esp_err_t r;unsigned nvs_failures=0;while((r=nvs_flash_init())!=ESP_OK){printf("MID NVS failure %d; retry without erase/radio\n",(int)r);fflush(stdout);nvs_failures++;uint32_t wait_ms=nvs_failures>=3?60000u:(1000u<<nvs_failures);if(nvs_failures>=3)nvs_failures=0;startup_wait(wait_ms);}if(esp_read_mac(self.mac,ESP_MAC_WIFI_STA)!=ESP_OK)return;boot=esp_random()|1u;node_number_load();mid_mt_init(&mobile,self,boot,0);field_boot();lora_ref_init(self,boot);lora_send_queue=xQueueCreate(4,sizeof(lora_send_job));if(lora_send_queue)lora_ref_set_send_handler(lora_send_enqueue);
  mid_display_identity identity={.channel=CHANNEL,.protocol=MID_DISPLAY_MID,.label='?',.node_id=node_number};memcpy(identity.mac,self.mac,6);
