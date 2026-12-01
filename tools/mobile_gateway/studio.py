@@ -23,6 +23,8 @@ from .node_serial import SerialTopology
 from .replay import Replay, PaginationRequired
 from .sources import Sources
 from .serial_discovery import SerialDiscovery
+from .packets import PacketStore
+from .inject import SerialInjector, InjectError, InjectNotConfigured, InjectInvalid
 
 # Ethernet LoRa gateway source (tools/mid_baseline/gateway_probe/topology_server.py). Used
 # only when the serial A reader is idle or empty, so the same page can show our EoRa
@@ -39,8 +41,10 @@ def get_json(url):
 
 
 class Studio:
-    def __init__(self, output, pc_port):
+    def __init__(self, output, pc_port, packets_db=None, injector=None):
         self.output, self.pc_port = output, pc_port
+        self.packets = PacketStore(packets_db or (output / 'packets.sqlite3'))
+        self.injector = injector or SerialInjector()
         self.lock = threading.RLock()
         self.mode, self.fake_gps = 'live', False
         self.live = State(offline_ms=20000, stale_ms=30000)
@@ -96,6 +100,10 @@ class Studio:
                     record = item['reply']
                     if record['event'] == 'record_idle':
                         break
+                    try:
+                        self.packets.add(record, node, observed_at=int(time.time() * 1000), source='board_RAM')
+                    except (ValueError, TypeError) as exc:
+                        self.log('packet_store_rejected', error=str(exc), record=record)
                     cursor = record['record_cursor']
                     self.log('native_record', response=item)
                     names = {'source_admitted':'tx_queued', 'source_submitted':'tx_submit',
@@ -147,6 +155,7 @@ class Studio:
     def close(self):
         self.stop.set()
         self.thread.join(8)
+        self.packets.close()
         self.journal.close()
 
 
@@ -205,6 +214,34 @@ class StudioHandler(Handler):
                 return self.reply(200,get_json(f'http://127.0.0.1:{self.server.state.pc_port}'+self.path))
             except OSError as exc:
                 return self.reply(503,{'error':str(exc)})
+        if path=='/api/v1/capture/status':
+            return self.reply(200,self.server.state.packets.status())
+        if path=='/api/v1/upload/status':
+            return self.reply(200,self.server.state.packets.upload_status())
+        if path=='/api/v1/inject/status':
+            return self.reply(200,self.server.state.injector.status())
+        if path=='/api/v1/packets':
+            try:
+                query=parse_qs(urlsplit(self.path).query,keep_blank_values=True)
+                if any(len(v)!=1 for v in query.values()):raise ValueError('参数必须唯一')
+                after_observed=int(query.get('after_observed',['0'])[0])
+                after_id=query.get('after_id',[''])[0]
+                limit=int(query.get('limit',['100'])[0])
+                value=self.server.state.packets.query(after_observed,after_id,limit,
+                    query.get('origin',[None])[0],query.get('dst',[None])[0],query.get('kind',[None])[0])
+                return self.reply(200,value)
+            except (ValueError,TypeError) as exc:return self.reply(400,{'error':str(exc)})
+        if path.startswith('/api/v1/packets/'):
+            ident=path[len('/api/v1/packets/'):].strip('/')
+            hops=ident.endswith('/hops')
+            if hops:ident=ident[:-5].rstrip('/')
+            if not ident or '/' in ident:return self.reply(400,{'error':'invalid packet id'})
+            value=self.server.state.packets.hops(ident) if hops else self.server.state.packets.detail(ident)
+            return self.reply(200,value) if value is not None else self.reply(404,{'error':'包记录不存在'})
+        if path.startswith('/api/v1/inject/'):
+            ident=path[len('/api/v1/inject/'):].strip('/')
+            value=self.server.state.packets.injection(ident)
+            return self.reply(200,value) if value is not None else self.reply(404,{'error':'注入记录不存在'})
         if path.startswith('/map/'):
             self.path='/' + self.path[len('/map/'):]
         return super().do_GET()
@@ -217,6 +254,62 @@ class StudioHandler(Handler):
                 ident=self.server.replay.start() if urlsplit(self.path).path.endswith('/start') else self.server.replay.stop()
                 return self.reply(200,{'id':ident})
             except (OSError,ValueError,sqlite3.Error) as exc:return self.reply(503,{'error':str(exc)})
+        if urlsplit(self.path).path=='/api/v1/inject':
+            host=self.headers.get('Host');port=self.server.server_port
+            if self.headers.get_all('Host')!=[host] or host not in (f'127.0.0.1:{port}',f'localhost:{port}') or self.headers.get_all('Origin')!=['http://'+host]:return self.reply(403,{'error':'loopback same origin required'})
+            try:
+                size=int(self.headers.get('Content-Length','0'))
+                if not 0<size<=4096 or self.headers.get('Transfer-Encoding') or self.headers.get('Content-Type','').split(';')[0]!='application/json':raise ValueError('bounded JSON required')
+                data=json.loads(self.rfile.read(size))
+                if not isinstance(data,dict) or set(data)!={'origin','dst','payload_hex','request_id'}:raise ValueError('origin/dst/payload_hex/request_id required')
+                result=self.server.state.injector.send(data['origin'],data['dst'],data['payload_hex'],data['request_id'])
+                for record in result.get('records', []):
+                    try:
+                        self.server.state.packets.add(record, data['origin'].lower(), source='uart_injection')
+                    except (ValueError, TypeError):
+                        pass
+                raw=bytes.fromhex(data['payload_hex'])
+                # The LoRa downlink has no board record to read back, but we know exactly what left
+                # this PC, so keep the payload locally as the authoritative transmitted copy.
+                if not result.get('records'):
+                    try:
+                        self.server.state.packets.add(
+                            dict(origin=data['origin'].lower(), dst=data['dst'].lower(),
+                                 kind='source_admitted', origin_boot=int(result.get('origin_boot') or 1),
+                                 seq=max(1, int(result.get('seq') or 0)),
+                                 payload_hex=data['payload_hex'], record_cursor=0),
+                            data['origin'].lower(), source='pc_injection')
+                    except (ValueError, TypeError):
+                        pass
+                self.server.state.packets.record_injection(data['request_id'],data['origin'].lower(),data['dst'].lower(),
+                    result['payload_sha256'],len(raw),result.get('seq'),result.get('origin_boot'),'sent')
+                return self.reply(200,{'ok':True,'injection':self.server.state.packets.injection(data['request_id']),'result':result})
+            except InjectNotConfigured as exc:return self.reply(409,{'ok':False,'code':exc.code,'error':str(exc)})
+            except InjectInvalid as exc:return self.reply(400,{'ok':False,'code':exc.code,'error':str(exc)})
+            except InjectError as exc:return self.reply(503,{'ok':False,'code':exc.code,'error':str(exc)})
+            except (ValueError,TypeError,UnicodeError) as exc:return self.reply(400,{'ok':False,'error':str(exc)})
+        # A board host (the Pi that owns the serial link) pushes packet records here. This is
+        # the out-of-band management channel: it carries what the radio cannot, and must
+        # never be presented as data that travelled over 470 MHz.
+        if urlsplit(self.path).path=='/api/v1/records':
+            try:
+                size=int(self.headers.get('Content-Length','0'))
+                if not 0<size<=65536:raise ValueError('bounded JSON required')
+                data=json.loads(self.rfile.read(size))
+                if not isinstance(data,dict) or not isinstance(data.get('records'),list):raise ValueError('records list required')
+                observer=str(data.get('observer','')).lower()
+                stored=0
+                for record in data['records'][:64]:
+                    try:
+                        if self.server.state.packets.add(record, observer, source='pi_bridge'):
+                            stored+=1
+                    except (ValueError, TypeError):
+                        continue
+                return self.reply(200,{'ok':True,'stored':stored,'capture':self.server.state.packets.status()})
+            except (ValueError, TypeError, UnicodeError) as exc:
+                return self.reply(400,{'ok':False,'error':str(exc)})
+        if urlsplit(self.path).path=='/api/v1/upload/retry':
+            return self.reply(501,{'ok':False,'reason':'upload endpoint not configured; local outbox retained'})
         if urlsplit(self.path).path=='/api/v1/lora/sources/select':
             host=self.headers.get('Host');port=self.server.server_port
             if self.headers.get_all('Host')!=[host] or host not in (f'127.0.0.1:{port}',f'localhost:{port}') or self.headers.get_all('Origin')!=['http://'+host]:return self.reply(403,{'error':'loopback same origin required'})
@@ -233,6 +326,7 @@ class StudioHandler(Handler):
 def main():
     p=argparse.ArgumentParser(description=__doc__)
     p.add_argument('--port',type=int,default=8794)
+    p.add_argument('--host',default='127.0.0.1',help='bind address; the board host pushes records over the tailnet')
     p.add_argument('--pc-port',type=int,default=8791)
     p.add_argument('--output',required=True,type=Path)
     p.add_argument('--production-output',action='store_true',help='allow a new explicit production run directory')
@@ -240,6 +334,8 @@ def main():
     p.add_argument('--registry',type=Path,help='read-only runtime node registry')
     p.add_argument('--recovery-file',type=Path,help='read-only supervisor health state')
     p.add_argument('--replay-db',type=Path,help='isolated replay database; default is data/studio-replay.sqlite3')
+    p.add_argument('--packets-db',type=Path,help='durable packet database; default is data/packets.sqlite3')
+    p.add_argument('--inject-config',type=Path,help='explicit UART injection ports; default is data/inject.json')
     p.add_argument('--topology-port',type=int,default=8780)
     p.add_argument('--udp-port',type=int,default=1680)
     p.add_argument('--gateway-mode',choices=['remote','legacy_local','node_serial'],default='legacy_local')
@@ -266,12 +362,13 @@ def main():
     except (OSError,ValueError,KeyError,TypeError) as exc:
         p.error('fleet configuration invalid: '+str(exc))
     out.mkdir(parents=True,exist_ok=False)
-    state=Studio(out,args.pc_port)
+    state=Studio(out,args.pc_port,packets_db=args.packets_db or ROOT/'data'/'packets.sqlite3')
+    state.injector=SerialInjector(args.inject_config or ROOT/'data'/'inject.json')
     # Assets live under research/ in the development tree and next to the service code in
     # the delivery package; pick whichever exists.
     static_dir=ROOT/'research/agent_native_network/mobile_gateway'
     if not static_dir.is_dir():static_dir=ROOT/'assets/mobile_gateway'
-    server=Gateway(('127.0.0.1',args.port),state,static_dir)
+    server=Gateway((args.host,args.port),state,static_dir)
     server.RequestHandlerClass=StudioHandler
     server.fleet_path=fleet_path
     server.registry_path=args.registry or ROOT/'data/registry.json'
