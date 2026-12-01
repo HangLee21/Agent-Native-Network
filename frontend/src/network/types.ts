@@ -25,6 +25,8 @@ export interface NetworkLink {
   /** Legacy neighbor evidence only; not an attestation of current connectivity. */
   sampleOrigin?: 'legacy-neighbor'
   rssiDbm: number | null; snrDb: number | null; channel: number | null
+    /** Which physical layer proved the row: board ESP-NOW or the host USB adapter. */
+    linkSource?: 'espnow' | 'wifi_host' | 'lora24' | null
 }
 export interface NetworkEvent {
   id: string; at: number; kind: 'report' | 'link' | 'receiver'; nodeId: string | null

@@ -1,0 +1,6 @@
+{
+  "schema": "network.inject.v2",
+  "transport": "lora",
+  "lora_base": "http://127.0.0.1:8780",
+  "max_payload_bytes": 124
+}

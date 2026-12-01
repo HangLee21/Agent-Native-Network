@@ -91,7 +91,8 @@ export function gatewaySnapshot(raw: unknown, at: number, instanceId: string, fl
         sampledAt: receivedAge !== null && seenAge !== null ? Math.max(0, at - receivedAge - seenAge) : null,
         // The old wire contract has no validity window for current Wi-Fi. Do not invent one.
         validForMs: null, sampleOrigin: 'legacy-neighbor', rssiDbm: present(2) ? number(row.rssi_dbm ?? row.wifi_rssi_dbm) : null, snrDb: null,
-        channel: present(8) ? number(row.wifi_channel ?? row.channel) : null })
+        channel: present(8) ? number(row.wifi_channel ?? row.channel) : null,
+        linkSource: row.link_source === 'wifi_host' ? 'wifi_host' : row.link_source === 'lora24' ? 'lora24' : row.link_source === 'espnow' ? 'espnow' : null })
     }
   }
   const receivedCount = number(receiver.lrn1_frames ?? receiver.frames)

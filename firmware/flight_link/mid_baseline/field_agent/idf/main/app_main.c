@@ -135,6 +135,26 @@ static void field_observe(const char*,const mid_packet*);static void field_displ
 static void route_events(void);
 static void route_tick(void);
 static int filter_enabled;static mid_id filter_allow[8];static unsigned filter_count;
+/* The filter is RAM-only, so every serial reopen (which resets the board) silently
+ * cleared it: callers set a filter, got ok, and the next read said "disabled". */
+static void filter_load(void){
+ static int loaded;if(loaded){return;}loaded=1;
+ nvs_handle_t h;if(nvs_open("link",NVS_READONLY,&h)!=ESP_OK){return;}
+ uint8_t blob[1+8*6];size_t n=sizeof blob;
+ if(nvs_get_blob(h,"filter",blob,&n)==ESP_OK&&n>=1&&blob[0]<=8){
+  filter_count=blob[0];
+  for(unsigned k=0;k<filter_count;k++){memcpy(filter_allow[k].mac,blob+1+k*6,6);}
+  filter_enabled=filter_count?1:0;
+ }
+ nvs_close(h);
+}
+static void filter_save(void){
+ nvs_handle_t h;if(nvs_open("link",NVS_READWRITE,&h)!=ESP_OK){return;}
+ uint8_t blob[1+8*6];blob[0]=(uint8_t)filter_count;
+ for(unsigned k=0;k<filter_count;k++){memcpy(blob+1+k*6,filter_allow[k].mac,6);}
+ (void)nvs_set_blob(h,"filter",blob,1+(size_t)filter_count*6);
+ (void)nvs_commit(h);nvs_close(h);
+}
 static int allowed(mid_id id){if(!filter_enabled||id.mac[0]==255)return 1;for(unsigned i=0;i<filter_count;i++)if(mid_equal(id,filter_allow[i]))return 1;return 0;}
 static uint64_t millis(void){return (uint64_t)esp_timer_get_time()/1000;}
 static int task_watchdog_config(int panic_enabled){uint32_t mask=0;
@@ -376,7 +396,7 @@ static void lora_send_tick(void){
  while(xQueueReceive(lora_send_queue,&job,0)==pdTRUE){mid_id dst;memcpy(dst.mac,job.dst,6);(void)field_submit(dst,job.payload,job.len);}
 }
 static int target_boot_find(mid_id dst,uint32_t*value,uint32_t*age,const char**source){uint64_t now=millis();nd_peer*p=nd_find(&neighbors,dst);if(p&&nd_state(p,now)==2){*value=p->boot;*age=(uint32_t)(now-p->ack);*source="direct_confirmed";return 0;}if(!bc_get(&observed_boots,dst.mac,now,value,age)){*source="observed_origin";return 0;}return -1;}
-static void command(const char*line,int len){if(!link_mode_loaded)link_mode_load();host_wifi_load();
+static void command(const char*line,int len){if(!link_mode_loaded)link_mode_load();host_wifi_load();filter_load();
  cJSON*j=NULL,*res=NULL;const char*cmd=NULL,*nonce=NULL,*why="invalid_command",*boot_source=NULL;int ok=0;uint32_t submitted_seq=0,reliable_id=0,reliable_dst_boot=0,boot_age=0;mid_id submitted_dst={{0}};const char*end=NULL;
  if(len>0&&len<=SERIAL_MAX)j=cJSON_ParseWithLengthOpts(line,(size_t)len+1,&end,true);
  if(!cJSON_IsObject(j))goto reply;
@@ -410,7 +430,7 @@ static void command(const char*line,int len){if(!link_mode_loaded)link_mode_load
  else{snprintf(link_mode,sizeof(link_mode),"%s",m->valuestring);ok=1;}
 }else if(!strcmp(cmd,"link_filter")){
   cJSON*clear=cJSON_GetObjectItemCaseSensitive(j,"clear"),*a=cJSON_GetObjectItemCaseSensitive(j,"allow");mid_id proposed[8];unsigned num=0;
-  if(cJSON_IsTrue(clear)){filter_enabled=0;filter_count=0;ok=1;}else{if(!cJSON_IsArray(a)||cJSON_GetArraySize(a)>8){why="invalid_filter";goto reply;}cJSON*v=NULL;cJSON_ArrayForEach(v,a){if(!cJSON_IsString(v)||parse_id(v->valuestring,&proposed[num])){why="invalid_filter_mac";goto reply;}num++;}memcpy(filter_allow,proposed,num*sizeof(mid_id));filter_count=num;filter_enabled=1;ok=1;}
+  if(cJSON_IsTrue(clear)){filter_enabled=0;filter_count=0;filter_save();ok=1;}else{if(!cJSON_IsArray(a)||cJSON_GetArraySize(a)>8){why="invalid_filter";goto reply;}cJSON*v=NULL;cJSON_ArrayForEach(v,a){if(!cJSON_IsString(v)||parse_id(v->valuestring,&proposed[num])){why="invalid_filter_mac";goto reply;}num++;}memcpy(filter_allow,proposed,num*sizeof(mid_id));filter_count=num;filter_enabled=1;filter_save();ok=1;}
  }else if(!strcmp(cmd,"neighbors")||!strcmp(cmd,"neighbor")){ok=1;
  }else if(!strcmp(cmd,"neighbor_probe")){
   mid_id id;if(!active||!have_discovery||parse_id(str(j,"node_id"),&id)||!nd_find(&neighbors,id)){why="unknown_or_inactive";goto reply;}if(millis()<probe_after||count==16||sequence==UINT32_MAX){why="probe_rate_limit_or_queue";goto reply;}mid_packet p;nd_hello(&neighbors,&p,++sequence);ok=enqueue(p,id)==0;probe_after=millis()+1000;

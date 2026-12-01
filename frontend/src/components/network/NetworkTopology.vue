@@ -2,6 +2,16 @@
 import { computed, onBeforeUnmount, ref, watch } from 'vue'
 import { t } from '@/i18n'
 import { gpsProjection, linkEvidenceState, nodeState, readPositions } from '@/network/model'
+
+/** Counts per physical layer so the legend states what the picture actually shows. */
+const sourceCounts = computed(() => {
+  const counts = { espnow: 0, wifi_host: 0, lora24: 0 }
+  for (const e of props.snapshot.links) {
+    const source = e.linkSource
+    if (source && source in counts) counts[source] += 1
+  }
+  return counts
+})
 import { topologyLayout, TopologyProjector, type GraphEdge, type TopologyFrame } from '@/network/topology'
 import { linkEvidenceLabel, stateLabel, tagLabel } from '@/network/presentation'
 import type { LayoutMode, NetworkSnapshot, Point } from '@/network/types'
@@ -128,7 +138,7 @@ onBeforeUnmount(up)
       <div v-if="eligible.length > 30" class="density-note"><span>{{ t('已显示 {shown}/{total} 条方向', { shown: edges.length, total: eligible.length }) }}</span><button @click="allLinks = !allLinks">{{ allLinks ? t('聚焦选中节点') : t('展开全部连线') }}</button></div>
       <div v-if="layout === 'manual'" class="drag-note">{{ t('拖动节点调整布局，空白处平移，滚轮缩放。') }}</div>
     </div>
-    <div class="legend" data-test="link-evidence-legend"><span><i class="sample-key" />{{ t('新鲜链路') }}</span><span><i class="impaired-key" />{{ t('暂时失效') }}</span><span><i class="hidden-key">×</i>{{ t('断开不绘制') }}</span><small>{{ t('箭头：发送方 → 接收报告者') }}</small></div>
+    <div class="legend" data-test="link-evidence-legend"><span><i class="sample-key" />{{ t('新鲜链路') }}</span><span><i class="impaired-key" />{{ t('暂时失效') }}</span><span><i class="hidden-key">×</i>{{ t('断开不绘制') }}</span><span data-test="source-espnow"><i class="sample-key" />ESP-NOW {{ sourceCounts.espnow }}</span><span data-test="source-wifi"><i class="hidden-key">W</i>{{ t('WiFi 网卡') }} {{ sourceCounts.wifi_host }}</span><small>{{ t('箭头：发送方 → 接收报告者') }}</small></div>
     <p class="link-recency-note" data-test="link-recency-note">{{ t('新鲜按近期采样判断，不证明当前互通；明确断开不画，软失效最多保留10秒。') }}<span v-if="linkFilter !== 'wifi'"> {{ t('LoRa 仅为采集上行，不参与节点间分组。') }}</span></p>
     <p v-if="interrupted || snapshot.receiver.state === 'unavailable'" class="observer-note" role="status">{{ t('观测中断：图中失效或隐藏不等于确认物理断网。') }}</p>
   </section>
