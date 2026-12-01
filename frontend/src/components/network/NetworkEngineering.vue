@@ -55,7 +55,7 @@ onBeforeUnmount(() => { stop(); clearInterval(timer); document.removeEventListen
 <template>
   <section class="engineering" data-test="network-engineering">
     <header><div><span>BASELINE ENGINEERING CORE</span><h2>{{ t('接收、身份与原始证据') }}</h2></div><b :class="{ available: network.capabilities?.engineering }">{{ network.capabilities?.engineering ? t('本机工程接口已接入') : t('当前为拓扑只读接口') }}</b></header>
-    <p class="scope-note">{{ t('以下为板端上报的报文记录。') }}</p>
+    <p v-if="!network.capabilities?.engineering" class="scope-note">{{ t('需要本机 Studio 工程服务（通常 127.0.0.1:8794）才可查看逐包记录。') }}</p>
     <template v-else>
       <p v-if="network.mode === 'replay'" class="scope-note">{{ t('回放只显示原采集帧；实时来源、登记与健康信息不叠加。') }}</p>
       <div v-if="network.mode === 'live'" class="core-health"><div><small>{{ t('实际接收源 / epoch') }}</small><strong>{{ source?.selected_source_id ?? t('尚未选定') }} / {{ source?.selection_epoch ?? '—' }}</strong><span>{{ source?.selection === 'manual' ? t('手动偏好') + ': ' + source.preferred_source_id : t('自动选择 / 故障回退') }}</span></div><div><small>{{ t('登记清单') }}</small><strong>{{ status?.fleet.length ?? 0 }} {{ t('个登记节点') }}</strong><span>{{ status?.fleetError || t('登记仅用于身份和缺席提示，不等于在线') }}</span></div><div><small>{{ t('服务恢复状态') }}</small><strong>{{ text(status?.recovery?.state) }}</strong><span>{{ text(status?.recovery?.reason) }}</span></div><div><small>{{ t('SQLite 录制状态') }}</small><strong>{{ status?.recordingId ? t('记录进行中') : t('未在录制') }}</strong><span>{{ status?.recordingError || status?.recordingId || t('由本机服务持久写入') }}</span></div></div>

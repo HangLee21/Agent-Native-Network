@@ -62,11 +62,12 @@ async function send() {
 }
 async function pollEvents(boot: number, seq: number, since: number, sha: string) {
   clearTimeout(poll)
-  let deadline = Date.now() + 20000\n  let done: ReturnType<typeof setTimeout> | undefined
+  let deadline = Date.now() + 20000
+  let done: ReturnType<typeof setTimeout> | undefined
   const step = async () => {
     try {
       const page = await network.packetPageAfter(`?origin=${encodeURIComponent(source.value)}&after_observed=${since}`)
-      const rows = page.items.filter(row => row.origin === source.value && row.payload_sha256 === sha && (!boot || row.origin_boot === boot))
+      const rows = page.items.filter(row => row.origin === source.value && (!sha || row.payload_sha256 === sha) && (!boot || row.origin_boot === boot) && (!seq || row.seq === seq))
       if (rows.length) {
         events.value = rows
         const next = [rows[0]!.observer_node]

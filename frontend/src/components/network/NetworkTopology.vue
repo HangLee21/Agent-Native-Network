@@ -35,7 +35,17 @@ const frame = computed(() => props.frame ?? projector.project(props.snapshot, pr
 // 'wifi', which is also the default. Edge filtering below is unchanged.
 // Hide nodes that never reported (reportedAt === null): they are inventory, not topology.
 // The gateway itself is kept because it anchors every uplink edge.
-const graphNodes = computed(() => props.snapshot.nodes.filter(n => n.role === 'gateway' || n.reportedAt !== null))
+const graphNodes = computed(() => {
+  // Hide nodes that never reported, but keep any node the current transmission still
+  // refers to: dropping it would remove the very point the route is drawn through.
+  const keep = new Set<string>()
+  if (props.transmission) {
+    for (const id of props.transmission.path) keep.add(id)
+    keep.add(props.transmission.origin)
+    keep.add(props.transmission.dst)
+  }
+  return props.snapshot.nodes.filter(n => n.role === 'gateway' || n.reportedAt !== null || keep.has(n.id))
+})
 const logical = computed(() => topologyLayout(graphNodes.value, frame.value.edges))
 const bounds = computed(() => props.layout === 'gps' ? { width: 980, height: 580 } : logical.value)
 const positions = computed(() => {
