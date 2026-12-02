@@ -12,8 +12,11 @@ import argparse
 import base64
 import binascii
 import collections
+from decimal import Decimal, InvalidOperation
 import json
 import os
+from pathlib import Path
+import re
 import socket
 import struct
 import threading
@@ -32,6 +35,42 @@ TX_ACK_TIMEOUT_S = 30
 TX_TOKEN_QUARANTINE_S = 120
 TX_PENDING_LIMIT = 64
 TX_TOKEN_RESERVATION_LIMIT = 4096
+
+LEGACY_TX_CONFIG = {'freq': 470.5, 'rfch': 0, 'powe': 14, 'modu': 'LORA',
+                    'datr': 'SF7BW125', 'codr': '4/5', 'ipol': False, 'ncrc': False}
+
+
+def validate_tx_config(override=None, *, base=None):
+    """Validate Semtech txpk fields without guessing a region or gateway range."""
+    if override is None:
+        override = {}
+    if not isinstance(override, dict) or not set(override) <= set(LEGACY_TX_CONFIG):
+        raise ValueError('tx_config must contain only supported txpk fields')
+    if override and not {'freq', 'rfch'} <= set(override):
+        raise ValueError('explicit tx_config requires both freq (MHz) and rfch')
+    config = dict(LEGACY_TX_CONFIG if base is None else base)
+    config.update(override)
+    freq = config['freq']
+    if type(freq) not in (int, float):
+        raise ValueError('TX freq must be a finite MHz number')
+    try:
+        hz = Decimal(str(freq)) * 1000000
+        if not hz.is_finite() or hz != hz.to_integral_value() or not 0 < hz <= 0xffffffff:
+            raise ValueError('TX freq must be positive Hz-precision MHz within uint32')
+    except InvalidOperation:
+        raise ValueError('invalid TX frequency') from None
+    if type(config['rfch']) is not int or config['rfch'] not in (0, 1):
+        raise ValueError('TX rfch must be 0 or 1')
+    if type(config['powe']) is not int or not -128 <= config['powe'] <= 127:
+        raise ValueError('TX powe must be an integer dBm')
+    if config['modu'] != 'LORA' or not isinstance(config['datr'], str) or not re.fullmatch(r'SF(?:5|6|7|8|9|10|11|12)BW(?:125|250|500)', config['datr']):
+        raise ValueError('TX modulation/datarate invalid')
+    if config['codr'] not in ('4/5', '4/6', '4/7', '4/8'):
+        raise ValueError('TX coding rate invalid')
+    if type(config['ipol']) is not bool or type(config['ncrc']) is not bool:
+        raise ValueError('TX ipol and ncrc must be booleans')
+    config['freq'] = int(hz) / 1000000
+    return config
 
 KNOWN_GATEWAYS = {"b827ebfffe32e2c1": "RHF2S008", "a4f00fe57b830000": "E870L-470"}   # friendly names only; identity comes from the wire
 
@@ -119,8 +158,10 @@ def decode_receipt(raw):
 
 
 class Topology:
-    def __init__(self):
+    def __init__(self, tx_config=None):
         self.lock = threading.Lock()
+        self.tx_config = validate_tx_config(tx_config)
+        self.tx_config_source = 'configured' if tx_config is not None else 'legacy_default'
         self.reports = {}          # observer mac -> decoded record
         self.row_hist = {}         # observer mac -> {rows: count}
         self.retired_boots = {}    # observer mac -> previously observed boots
@@ -526,6 +567,8 @@ class Topology:
                     "pull_acks": self.pull_acks,
                     "pull_data_count": self.pull_data_count,
                     "pull_acks_sent": self.pull_acks_sent,
+                    "downlink_tx_config": dict(self.tx_config),
+                    "downlink_tx_config_source": self.tx_config_source,
                     "ack_errors": self.ack_errors,
                 },
                 "reports": rows,
@@ -608,6 +651,9 @@ def handle_tx_ack(topology, data, addr):
         entry["gateway_tx_status"] = "accepted" if error == "NONE" else "rejected"
         entry["gateway_tx_error"] = error
         entry["gateway_tx_ack_at_ms"] = int(time.time() * 1000)
+        entry["gateway_tx_ack_token"] = data[1:3].hex()
+        entry["gateway_tx_ack_eui"] = data[4:12].hex()
+        entry["gateway_tx_ack_endpoint"] = '%s:%d' % addr
         del topology.tx_pending[data[1:3]]
         retire_token(topology, data[1:3], time.monotonic())
 
@@ -745,12 +791,23 @@ def supervise_udp(topology, port, stop, *, worker_fn=udp_loop):
 
 
 def send_command(topology, target, target_boot, report_seq, operation, value=0,
-                 ttl_ms=10000, freq_hz=470500000, datr="SF7BW125", dst=None, payload_hex=None):
+                 ttl_ms=10000, freq_hz=None, datr=None, dst=None, payload_hex=None,
+                 *, rfch=None, tx_config=None):
     """Transmit one LRC2 or LRC3 command through the gateway.
 
     Returns a dict describing what was sent. The gateway must have spoken to us at least once
     so its address is known; otherwise there is nowhere to send the PULL_RESP.
     """
+    if tx_config is not None and any(v is not None for v in (freq_hz, datr, rfch)):
+        raise ValueError('provide tx_config or individual TX overrides, not both')
+    if tx_config is None and any(v is not None for v in (freq_hz, datr, rfch)):
+        if freq_hz is not None and (type(freq_hz) is not int or not 0 < freq_hz <= 0xffffffff):
+            raise ValueError('freq_hz must be a positive integer Hz')
+        tx_config = dict(freq=topology.tx_config['freq'] if freq_hz is None else freq_hz / 1e6,
+                         rfch=topology.tx_config['rfch'] if rfch is None else rfch)
+        if datr is not None:
+            tx_config['datr'] = datr
+    chosen = validate_tx_config(tx_config, base=topology.tx_config)
     cmd_id = int.from_bytes(os.urandom(8), "big") or 1
     if operation == "send":
         if not isinstance(dst, str) or not isinstance(payload_hex, str):
@@ -762,11 +819,7 @@ def send_command(topology, target, target_boot, report_seq, operation, value=0,
         frame = build_send_command(target, target_boot, report_seq, dst, payload, ttl_ms, cmd_id)
     else:
         frame = build_command(target, target_boot, report_seq, operation, value, ttl_ms, cmd_id)
-    txpk = {
-        "imme": True, "freq": freq_hz / 1e6, "powe": 14, "modu": "LORA",
-        "datr": datr, "codr": "4/5", "size": len(frame), "ipol": False, "rfch": 0, "ncrc": False,
-        "data": base64.b64encode(frame).decode("ascii"),
-    }
+    txpk = dict(chosen, imme=True, size=len(frame), data=base64.b64encode(frame).decode("ascii"))
     body = json.dumps({"txpk": txpk}, separators=(",", ":")).encode("ascii")
     with topology.lock:
         expire_tx_pending(topology)
@@ -797,6 +850,9 @@ def send_command(topology, target, target_boot, report_seq, operation, value=0,
             "report_seq": report_seq, "operation": operation, "value": value,
             "ttl_ms": ttl_ms, "frame_hex": frame.hex(), "sent_at_ms": int(time.time() * 1000),
             "gateway": addr[0], "gateway_eui": topology.gateway_eui, "state": "sent", "receipt": None,
+            "gateway_endpoint": '%s:%d' % addr, "gateway_tx_token": token.hex(),
+            "txpk": {k: v for k, v in txpk.items() if k != 'data'},
+            "tx_config_source": 'request' if tx_config is not None else topology.tx_config_source,
             "gateway_tx_status": "pending", "gateway_tx_error": None,
             "gateway_tx_restart_window": now < topology.tx_ack_trust_after,
             "dst": dst, "payload_hex": payload_hex, "payload_bytes": len(bytes.fromhex(payload_hex)) if payload_hex else 0,
@@ -860,6 +916,10 @@ def handler_for(topology):
                 return
             try:
                 body = _read_json(self)
+                if 'tx_config' in body and not isinstance(body['tx_config'], dict):
+                    raise ValueError('tx_config must be an object')
+                if 'tx_config' in body and not {'freq', 'rfch'} <= set(body['tx_config']):
+                    raise ValueError('explicit tx_config requires both freq and rfch')
                 operation = body.get("operation", "echo")
                 target = str(body["target"]).lower()
                 if operation == "send":
@@ -878,6 +938,7 @@ def handler_for(topology):
                         ttl_ms=int(body.get("ttl_ms", 10000)),
                         dst=str(body["dst"]).lower(),
                         payload_hex=str(body["payload_hex"]),
+                        tx_config=body.get("tx_config"),
                     )
                 else:
                     entry = send_command(
@@ -888,6 +949,7 @@ def handler_for(topology):
                         operation=operation,
                         value=int(body.get("value", 0)),
                         ttl_ms=int(body.get("ttl_ms", 10000)),
+                        tx_config=body.get("tx_config"),
                     )
                 payload = json.dumps({"ok": True, "command": entry}, ensure_ascii=False).encode("utf-8")
                 code = 200
@@ -911,10 +973,21 @@ def main():
     ap.add_argument("--udp-port", type=int, default=1680)
     ap.add_argument("--port", type=int, default=8780)
     ap.add_argument("--labels", help="JSON file mapping MAC to a display name")
+    ap.add_argument("--tx-config", default=os.environ.get('LORA_TX_CONFIG'),
+                    help="JSON TX config path (or LORA_TX_CONFIG); frequency in MHz and rfch required")
     a = ap.parse_args()
     # A receiver that does not own the UDP port is worse than no receiver: the page stays
     # "empty" while frames are actually arriving somewhere else.
-    topology = Topology()
+    tx_config = None
+    if a.tx_config:
+        try:
+            tx_config = json.loads(Path(a.tx_config).read_text(encoding='utf-8-sig'))
+            if not isinstance(tx_config, dict) or not {'freq', 'rfch'} <= set(tx_config):
+                raise ValueError('config requires freq and rfch')
+            validate_tx_config(tx_config)
+        except (OSError, ValueError, TypeError) as exc:
+            ap.error('invalid TX configuration: %s' % exc)
+    topology = Topology(tx_config)
     if a.labels:
         topology.labels.update(json.loads(open(a.labels, encoding="utf-8").read()))
     stop = threading.Event()
@@ -922,7 +995,9 @@ def main():
     worker = threading.Thread(target=supervise_udp, args=(topology, a.udp_port, stop), daemon=True)
     worker.start()
     print(json.dumps({"status": "ready", "http": f"http://127.0.0.1:{a.port}/api/v1/lora/topology",
-                      "udp": a.udp_port, "identity": "learned from PUSH_DATA header"}), flush=True)
+                      "udp": a.udp_port, "identity": "learned from PUSH_DATA header",
+                      "downlink_tx_config": topology.tx_config,
+                      "downlink_tx_config_source": topology.tx_config_source}), flush=True)
     try:
         server.serve_forever()
     except KeyboardInterrupt:

@@ -1,0 +1,20 @@
+{
+  "task": "M-071",
+  "receiver_sha256": "a9988b7f66ab89f8712f8c416ed141fb22370845aaf61a0779c67eef56ebf6e1",
+  "gateway_model": "E870-L470LG11-S",
+  "gateway_firmware": "FW-9252-0-10",
+  "software_run": "simulation/outputs/E2-049/20261202-tx-parameters/RUN_MANIFEST.json",
+  "review": "coordination/tasks/C-056.md",
+  "field_run": "simulation/outputs/H-028/20261202-field-01/RUN_MANIFEST.json",
+  "target": "03",
+  "operation": "status",
+  "results": [
+    {"freq_mhz":470.5,"rfch":0,"cmd_id":"dd818fc559eca439","tx_ack":"TX_FREQ","node_receipt":null},
+    {"freq_mhz":484.1,"rfch":0,"cmd_id":"4eaf6344b6b196dd","tx_ack":"TX_FREQ","node_receipt":null},
+    {"freq_mhz":470.5,"rfch":1,"cmd_id":"6fc9687e977a956b","tx_ack":null,"final_gateway_state":"unknown_timeout","node_receipt":null},
+    {"freq_mhz":500.5,"rfch":0,"cmd_id":"2f658cc31025646d","tx_ack":"NONE","node_receipt":null},
+    {"freq_mhz":492.9,"rfch":0,"cmd_id":"0252a2630d29ab28","tx_ack":"TX_FREQ","node_receipt":null}
+  ],
+  "measurement": "Outgoing parameters recorded by the receiver. Matching TX_ACK received from the real gateway. No independent RF emission measurement. Bounds of the gateway TX passband unknown.",
+  "after": "simulation/outputs/H-028/20261202-field-01/after-boundary.json"
+}
