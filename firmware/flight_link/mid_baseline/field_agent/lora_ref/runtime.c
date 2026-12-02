@@ -36,6 +36,7 @@ static int32_t last_rx_rssi,last_rx_snr;
 static int running,boot_suppressed;
 static fc_state control;
 static uint32_t control_ack_submitted,control_ack_done,control_ack_failed;
+static int down_reject_reason;   /* last fc_receive_send refusal code */
 static uint32_t recovery_attempted,recovery_success,recovery_exhausted;
 static int recovery_state;
 static lref_recovery task_recovery;
@@ -195,6 +196,8 @@ static void worker(void*unused){
     if(result){uint32_t toa=0;int rc=lref_port_tx(reply,sizeof(reply),&toa);if(!rc){__atomic_fetch_add(&control_ack_submitted,1,__ATOMIC_RELAXED);uint64_t stop=ms()+toa+1500;int done=0;while(ms()<stop){done=lref_port_tx_done();worker_progress_step();if(done)break;vTaskDelay(pdMS_TO_TICKS(5)+1);}if(done==1)__atomic_fetch_add(&control_ack_done,1,__ATOMIC_RELAXED);else rc=-1;}if(rc){__atomic_fetch_add(&control_ack_failed,1,__ATOMIC_RELAXED);lref_port_off();__atomic_store_n(&running,-1,__ATOMIC_RELEASE);}}
    }else if(received==1&&incoming_len>=4&&!memcmp(incoming,"LRC3",4)){
      uint8_t reply3[FC_SEND_FRAME];int result=fc_receive_send(&control,incoming,incoming_len,ms(),reply3);
+     if(!result)__atomic_store_n(&control_ack_failed,(uint32_t)(100+fc_last_reason()),__ATOMIC_RELAXED);   /* 100+N = reject reason */
+if(result)__atomic_store_n(&control_ack_done,(uint32_t)(200+fc_last_accepted()),__ATOMIC_RELAXED);   /* 200 handler refused, 201 accepted */
      if(result){uint32_t toa=0;int rc=lref_port_tx(reply3,sizeof(reply3),&toa);if(!rc){__atomic_fetch_add(&control_ack_submitted,1,__ATOMIC_RELAXED);uint64_t stop=ms()+toa+1500;int done=0;while(ms()<stop){done=lref_port_tx_done();worker_progress_step();if(done)break;vTaskDelay(pdMS_TO_TICKS(5)+1);}if(done==1)__atomic_fetch_add(&control_ack_done,1,__ATOMIC_RELAXED);else rc=-1;}if(rc){__atomic_fetch_add(&control_ack_failed,1,__ATOMIC_RELAXED);lref_port_off();__atomic_store_n(&running,-1,__ATOMIC_RELEASE);}}
     }else if(received==-1)__atomic_store_n(&running,-1,__ATOMIC_RELEASE);
    if(received!=0&&__atomic_load_n(&running,__ATOMIC_ACQUIRE)==2&&lref_port_listen())__atomic_store_n(&running,-1,__ATOMIC_RELEASE);
@@ -266,6 +269,7 @@ cJSON*lora_ref_tick(nd_node*n,mt_node*m,uint64_t now,int(*allowed)(mid_id)){
  if(e.kind==0){char hex[417];for(unsigned i=0;i<e.frame.len;i++)snprintf(hex+2*i,3,"%02x",e.frame.bytes[i]);hex[2*e.frame.len]=0;cJSON_AddStringToObject(j,"frame_hex",hex);cJSON_AddNumberToObject(j,"rx_seq",++rx_sequence);cJSON_AddNumberToObject(j,"received_at_ms",(double)e.at);cJSON*radio=cJSON_AddObjectToObject(j,"lora");cJSON_AddNumberToObject(radio,"frequency_hz",e.config.frequency);cJSON_AddNumberToObject(radio,"sf",e.config.sf);cJSON_AddNumberToObject(radio,"bandwidth_hz",e.config.bw);cJSON_AddNumberToObject(radio,"coding_rate",e.config.cr);cJSON_AddNumberToObject(radio,"preamble_symbols",e.config.preamble);cJSON_AddNumberToObject(radio,"sync_word",e.config.sync);cJSON_AddNumberToObject(radio,"rssi_dbm",e.rssi);cJSON_AddNumberToObject(radio,"snr_db",e.snr);}
  else if(e.kind==1){cJSON_AddNumberToObject(j,"report_seq",e.seq);cJSON_AddNumberToObject(j,"frame_bytes",e.frame.len);cJSON_AddNumberToObject(j,"snapshot_at_ms",(double)e.frame.sampled);cJSON_AddNumberToObject(j,"tx_started_ms",(double)e.at);if(e.done)cJSON_AddNumberToObject(j,"tx_done_ms",(double)e.done);else cJSON_AddNullToObject(j,"tx_done_ms");cJSON_AddNumberToObject(j,"predicted_toa_ms",e.toa);cJSON_AddStringToObject(j,"result",e.result==0?"submitted":e.result==1?"tx_done":e.result==2?"timeout":"driver_error");lora_ref_status(j);}
  else if(e.kind==2){cJSON_AddBoolToObject(j,"ok",e.result==0);cJSON_AddNumberToObject(j,"applied_at_ms",(double)e.at);cJSON_AddNumberToObject(j,"generation",e.seq);cJSON_AddNumberToObject(j,"applied_role",e.config.role);cJSON_AddNumberToObject(j,"applied_period_ms",e.config.period);lora_ref_status(j);}else{cJSON_AddStringToObject(j,"result",e.result==1?"restored":e.result==-2?"exhausted":"retry_failed");cJSON_AddNumberToObject(j,"generation",e.seq);cJSON_AddNumberToObject(j,"at_ms",(double)e.at);lora_ref_status(j);}
+cJSON_AddNumberToObject(j,"down_reject",(double)down_reject_reason);
  return j;
 }
 #endif
