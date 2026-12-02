@@ -211,3 +211,44 @@ role=2 分支按原因码分别计数并暴露到 `lora_ref_status`，
 | `tools/mid_baseline/gateway_probe/topology_server.py` | `build_send_command()`、PULL_RESP、PULL_DATA |
 | `tools/mobile_gateway/inject.py` | Studio 侧注入转发 |
 | `/home/eora/eora/node_reader.py` | 树莓派侧状态轮询（`poll_lora_status`） |
+
+---
+
+## 十二、网关定位结果（2026-12-02）
+
+### 设备在网络上的位置
+
+```
+以太网口：本机 192.168.137.10/24
+网关    ：192.168.137.11   MAC A4-F0-0F-E5-7B-83
+           ↑ 与拓扑里的网关 EUI a4f00fe57b830000 完全对应
+Web     ：http://192.168.137.11/   HTTP 200，登录页
+默认账号：admin / admin （已验证可登录，返回 token）
+```
+
+登录方式（供脚本使用）：`POST /loginsubmit.json`，body 为
+`HMAC_SHA1(key=password, msg=username + RAND_KEY)` 的小写十六进制，
+`RAND_KEY` 由 `/login.js` 下发。
+
+### 型号信息（E870-L470LG11-S）
+
+- CN470 / 470–510 MHz 的 **LoRaWAN 网关**，2 路射频 + 8 路解调
+- 上行：以太网 / Wi-Fi STA / 4G（优先级 Wi-Fi > 以太网 > 4G）
+- 管理：Web 平台 + PC 配置工具
+- **必须配置 LoRaWAN 服务器地址与端口**（出厂默认 192.168.1.1:1700）
+- 支持 NTP、重启计划、日志查看、远程升级、一键恢复出厂
+
+### 由此得到的判断
+
+1. 我们收到的 PUSH_DATA 说明它的**服务器地址已经指向本机**，上行透传正常
+2. 但它**不发射 PULL_RESP、也不回 PULL_ACK**，说明下行未被接受
+3. 这类网关通常只按区域信道计划与终端的接收窗口下发，
+   `imme:true` 的无请求下行可能被其 packet forwarder 过滤
+
+### 需要在网关侧确认的三项
+
+| 项 | 期望值 |
+|---|---|
+| LoRaWAN 服务器地址 / 端口 | 本机 IP : 1680 |
+| 是否有"下行 / TX 使能"开关 | 开启 |
+| 信道计划 | CN470，含 470.5 MHz（信道 1），DR5 = SF7BW125 |
