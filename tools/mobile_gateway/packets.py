@@ -30,13 +30,15 @@ def _int(value, name, minimum=0):
 class PacketStore:
     """One row per observed direction/kind. Identity is (origin, boot, seq); observers are separate rows."""
 
-    def __init__(self, path, retention_days=30, max_rows=2_000_000):
+    def __init__(self, path, retention_days=30, max_rows=2_000_000, *, require_existing=False):
         self.path = Path(path)
-        self.path.parent.mkdir(parents=True, exist_ok=True)
+        if not require_existing:
+            self.path.parent.mkdir(parents=True, exist_ok=True)
         self.retention_ms = int(retention_days) * 86400000
         self.max_rows = int(max_rows)
         self.lock = threading.RLock()
-        self.db = sqlite3.connect(str(self.path), check_same_thread=False)
+        self.db = sqlite3.connect(self.path.resolve().as_uri() + '?mode=rw' if require_existing else str(self.path),
+                                  check_same_thread=False, uri=require_existing)
         self.db.execute('PRAGMA journal_mode=WAL')
         self.db.execute('PRAGMA synchronous=NORMAL')
         self.db.execute('PRAGMA foreign_keys=ON')
@@ -218,10 +220,22 @@ class PacketStore:
         with self.lock:
             now = int(time.time() * 1000)
             for value in ids:
+                row = self.db.execute('SELECT attempts FROM upload_outbox WHERE packet_id=? AND uploaded_at IS NULL', (value,)).fetchone()
+                if not row:
+                    continue
+                delay_ms = min(300000, 5000 * (2 ** min(row[0], 6)))
                 self.db.execute('''UPDATE upload_outbox SET attempts=attempts+1,
-                    next_try_at=?, last_error=? WHERE packet_id=?''',
-                    (now + 5000, str(error)[:400], value))
+                    next_try_at=?, last_error=? WHERE packet_id=? AND uploaded_at IS NULL''',
+                    (now + delay_ms, str(error)[:400], value))
             self.db.commit()
+
+    def retry_uploads(self):
+        """Make failed records eligible now; only an ACK marks them uploaded."""
+        with self.lock:
+            changed = self.db.execute('''UPDATE upload_outbox SET next_try_at=0
+                WHERE uploaded_at IS NULL AND attempts>0''').rowcount
+            self.db.commit()
+        return changed
 
     def prune(self):
         cutoff = int(time.time() * 1000) - self.retention_ms
@@ -232,7 +246,9 @@ class PacketStore:
             edge = self.db.execute('SELECT observed_at FROM packets ORDER BY observed_at DESC LIMIT 1 OFFSET ?',
                                    (self.max_rows - 1,)).fetchone()
             if edge:
-                removed += self.db.execute('DELETE FROM packets WHERE observed_at<?', (edge[0],)).rowcount
+                # Never discard an unacknowledged outbox entry to satisfy the soft row cap.
+                removed += self.db.execute('''DELETE FROM packets WHERE observed_at<? AND packet_id IN
+                    (SELECT packet_id FROM upload_outbox WHERE uploaded_at IS NOT NULL)''', (edge[0],)).rowcount
             self.db.commit()
         return removed
 

@@ -24,6 +24,7 @@ from .replay import Replay, PaginationRequired
 from .sources import Sources
 from .serial_discovery import SerialDiscovery
 from .packets import PacketStore
+from .upload import PacketUploader
 from .inject import SerialInjector, InjectError, InjectNotConfigured, InjectInvalid
 
 # Ethernet LoRa gateway source (tools/mid_baseline/gateway_probe/topology_server.py). Used
@@ -44,6 +45,7 @@ class Studio:
     def __init__(self, output, pc_port, packets_db=None, injector=None):
         self.output, self.pc_port = output, pc_port
         self.packets = PacketStore(packets_db or (output / 'packets.sqlite3'))
+        self.uploader = PacketUploader(self.packets)
         self.injector = injector or SerialInjector()
         self.lock = threading.RLock()
         self.mode, self.fake_gps = 'live', False
@@ -155,6 +157,7 @@ class Studio:
     def close(self):
         self.stop.set()
         self.thread.join(8)
+        self.uploader.close()
         self.packets.close()
         self.journal.close()
 
@@ -215,9 +218,11 @@ class StudioHandler(Handler):
             except OSError as exc:
                 return self.reply(503,{'error':str(exc)})
         if path=='/api/v1/capture/status':
-            return self.reply(200,self.server.state.packets.status())
+            value=self.server.state.packets.status()
+            value['upload']=self.server.state.uploader.status()
+            return self.reply(200,value)
         if path=='/api/v1/upload/status':
-            return self.reply(200,self.server.state.packets.upload_status())
+            return self.reply(200,self.server.state.uploader.status())
         if path=='/api/v1/inject/status':
             return self.reply(200,self.server.state.injector.status())
         if path=='/api/v1/packets':
@@ -309,7 +314,11 @@ class StudioHandler(Handler):
             except (ValueError, TypeError, UnicodeError) as exc:
                 return self.reply(400,{'ok':False,'error':str(exc)})
         if urlsplit(self.path).path=='/api/v1/upload/retry':
-            return self.reply(501,{'ok':False,'reason':'upload endpoint not configured; local outbox retained'})
+            self.close_connection=True
+            host=self.headers.get('Host');port=self.server.server_port
+            if self.headers.get_all('Host')!=[host] or host not in (f'127.0.0.1:{port}',f'localhost:{port}') or self.headers.get_all('Origin')!=['http://'+host]:return self.reply(403,{'error':'loopback same origin required'})
+            ok,result=self.server.state.uploader.retry()
+            return self.reply(200,{'ok':True,'eligible':result}) if ok else self.reply(501,{'ok':False,'reason':result})
         if urlsplit(self.path).path=='/api/v1/lora/sources/select':
             host=self.headers.get('Host');port=self.server.server_port
             if self.headers.get_all('Host')!=[host] or host not in (f'127.0.0.1:{port}',f'localhost:{port}') or self.headers.get_all('Origin')!=['http://'+host]:return self.reply(403,{'error':'loopback same origin required'})
