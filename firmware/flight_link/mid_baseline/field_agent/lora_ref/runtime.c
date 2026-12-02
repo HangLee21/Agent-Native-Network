@@ -169,7 +169,7 @@ static void worker(void*unused){
        * there so a gateway LRC3 downlink can be heard. TX is started from standby, so this
        * is safe for the next uplink as long as it happens after tx_done, never before. */
       if(__atomic_load_n(&running,__ATOMIC_ACQUIRE)==2){
-      if(lref_port_listen()){__atomic_fetch_add(&skipped,1,__ATOMIC_RELAXED);__atomic_store_n(&running,-1,__ATOMIC_RELEASE);}   /* skipped = listen 失败次数 */
+      if(lref_port_switch(&e.config)){__atomic_fetch_add(&skipped,1,__ATOMIC_RELAXED);__atomic_store_n(&running,-1,__ATOMIC_RELEASE);}   /* 与 role=1 相同路径：重新 program 后再 listen */
       }
       if(__atomic_load_n(&running,__ATOMIC_ACQUIRE)==3){
        if(lref_port_switch(&current)){
