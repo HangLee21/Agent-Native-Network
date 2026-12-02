@@ -1,0 +1,89 @@
+{
+  "task": "M-069",
+  "date": "2026-12-02",
+  "host_repository": "haimol/ControlSystem",
+  "host_branch": "lh",
+  "host_commit": "452353f4859e12183c7911a2205fd2c9088d39e7",
+  "local_only": true,
+  "source_before": "129e22d",
+  "edge_uploader_commit": "56367dc",
+  "evidence": "simulation/outputs/M-069/20261202-lh",
+  "host_frontend": {
+    "tests": 516,
+    "files": 64,
+    "failures": 0,
+    "typecheck_and_build": "pass",
+    "http_bridge_tests": 28,
+    "entry_points": {
+      "/studio.html": {
+        "real_connection_controls": true,
+        "title": "EmboNet · Network Studio"
+      },
+      "/#/network": {
+        "real_connection_controls": true,
+        "title": "EmboNet"
+      }
+    }
+  },
+  "local_field_observation": {
+    "source": "local Studio 10518, live gateway",
+    "members": [
+      "a4f00fe57b830000",
+      "90:da:72:48:a5:cc",
+      "90:da:72:48:a5:20"
+    ],
+    "drawn": [
+      "a4f00fe57b830000",
+      "90:da:72:48:a5:cc",
+      "90:da:72:48:a5:20"
+    ],
+    "edges": [
+      [
+        "90:da:72:48:a5:20",
+        "a4f00fe57b830000"
+      ],
+      [
+        "90:da:72:48:a5:cc",
+        "a4f00fe57b830000"
+      ],
+      [
+        "90:da:72:48:a5:20",
+        "90:da:72:48:a5:cc"
+      ]
+    ],
+    "historical_alerts": 0
+  },
+  "isolated_database_test": {
+    "fixture": true,
+    "database": "isolated local PostgreSQL",
+    "http_batches": 3,
+    "records_sent_per_batch": 2,
+    "rows_after_exact_retry": 2,
+    "rows_after_recapture": 3,
+    "first_timestamps_preserved": 2,
+    "cloud_access": false
+  },
+  "regression_browser": {
+    "status": "passed",
+    "cases": [
+      "unreported absent from graph list edge alert",
+      "direct stale report visible",
+      "direct report recovery and edge"
+    ],
+    "synthetic": true,
+    "errors": []
+  },
+  "h2_mockmvc_tests": 8,
+  "roles": {
+    "D": "simulation/outputs/D-047/20261202-02-final",
+    "E1": "simulation/outputs/E1-037/20261202-04",
+    "E2": "simulation/outputs/E2-047/20261202-upload-final",
+    "C": "simulation/outputs/C-053/20261202-03-final"
+  },
+  "limits": [
+    "现场数据仅为 10518 的一次被动渲染",
+    "入库记录是本机生成的夹具，未向阿里云传送数据",
+    "研究仓 MobilityDemo.vue 另有既有类型和翻译检查问题，未纳入宿主",
+    "云端合同覆盖逐包观测；拓扑及回放仍使用现场读取服务"
+  ]
+}
