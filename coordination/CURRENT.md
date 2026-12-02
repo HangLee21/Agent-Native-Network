@@ -1,5 +1,7 @@
 # 当前摘要
 
+2026-12-02 [M-068](tasks/M-068.md) LRC3 接收器修复已在本机 8780 运行，E870-L v2 真实 PULL/ACK 和 LRN1 通过被动验证；节点镜像已构建，未烧录或做有源下行。见[验收记录](../simulation/results/20261202-M068-lora-downlink/REPORT.md)。
+
 2026-11-24 [M-067](tasks/M-067.md) 完成 Mendeley V2 协同采样可行性数值研究。480 次主模拟与 160 次等实际航程补充。共享改善部分机载地图；严格匹配资源时各档误差配对区间均跨零，保留实时信息服务问题，动态多跳的任务必要性仍待直接对照。见[结论和八问](../research/agent_native_network/field_feasibility/FEASIBILITY_CONCLUSION.md)。
 
 2026-11-24 [M-066](tasks/M-066.md) 需求检验。3 个预定片区完成 12 次回放，及时共享未降低漏检。救灾外场已有中继恢复通信的证据，本任务缺少动态多跳的独立增益，暂缓网络建模与优化。

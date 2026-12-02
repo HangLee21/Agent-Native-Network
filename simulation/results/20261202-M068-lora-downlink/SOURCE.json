@@ -1,0 +1,136 @@
+{
+  "task": "M-068",
+  "date": "2026-12-02",
+  "evidence": [
+    {
+      "file": "M-068/passive-handshake.json",
+      "source": "simulation/outputs/M-068/20261202-01-receiver/passive-handshake.json",
+      "sha256": "8e021d341d897bba9d28adfc91cf5f025b343f9cc03daed99c330fac308e9f91"
+    },
+    {
+      "file": "E2-046/RUN_MANIFEST.json",
+      "source": "simulation/outputs/E2-046/20261202-protocol-version/RUN_MANIFEST.json",
+      "sha256": "678c26100cd35b8169413c7e67b7f9a0469911b7b9888daf331b8dce7eb04fc4"
+    },
+    {
+      "file": "E2-046/test-1.log",
+      "source": "simulation/outputs/E2-046/20261202-protocol-version/test-1.log",
+      "sha256": "5359d703d6dfa914d771b658106538680fa3761278c7d4a9aa5eb5ade64f6b38"
+    },
+    {
+      "file": "E2-046/test-2.log",
+      "source": "simulation/outputs/E2-046/20261202-protocol-version/test-2.log",
+      "sha256": "deba402070803a89206ef43ee0eee77236196d8563a7816c15a0041a867216ad"
+    },
+    {
+      "file": "E2-046/test-3.log",
+      "source": "simulation/outputs/E2-046/20261202-protocol-version/test-3.log",
+      "sha256": "aaeebef6940cca45f76c54aaf6f522be2ddf8abc76199ee8673c7db1f7f909ec"
+    },
+    {
+      "file": "E2-046/test_topology_lrc3_m064.patch",
+      "source": "simulation/outputs/E2-046/20261202-protocol-version/test_topology_lrc3_m064.patch",
+      "sha256": "059faf8d0b88c31b52e4af424343f07f9b1137d4cc0eb0eae7ad1866392189e9"
+    },
+    {
+      "file": "D-046/RUN_MANIFEST.json",
+      "source": "simulation/outputs/D-046/20261202-01-http-errors/RUN_MANIFEST.json",
+      "sha256": "cc67acdf92225c62c10d30660a48fe82a6be10c3026deee99eb6ce0382ed3ef7"
+    },
+    {
+      "file": "D-046/inject-minimal.patch",
+      "source": "simulation/outputs/D-046/20261202-01-http-errors/inject-minimal.patch",
+      "sha256": "4ec7011fb7bb611289c608b0b79446a5834db4aa5734b2155a02535557a768ce"
+    },
+    {
+      "file": "D-046/tests-final.txt",
+      "source": "simulation/outputs/D-046/20261202-01-http-errors/tests-final.txt",
+      "sha256": "3eb846b90cb18b7a4610952bc3e8955752129341bf65108c2d46a51fda2872ca"
+    },
+    {
+      "file": "D-046/existing-tests-final.txt",
+      "source": "simulation/outputs/D-046/20261202-01-http-errors/existing-tests-final.txt",
+      "sha256": "d6c215a5ec0d0d842218c8cf2ecf19a1a7ae09cd8c1afe4f3a043745c1d68cc3"
+    },
+    {
+      "file": "E1-036/DELIVERY_MANIFEST.json",
+      "source": "simulation/outputs/E1-036/20261202-06/DELIVERY_MANIFEST.json",
+      "sha256": "28b3af28272ce0875f6e159452396701a6aff192f28b86702724e1988ca677e2"
+    },
+    {
+      "file": "E1-036/RUN_MANIFEST.json",
+      "source": "simulation/outputs/E1-036/20261202-06/RUN_MANIFEST.json",
+      "sha256": "0bcb6dc68b5220f7532b0a71b565e6cbae6bef01ba6d8e40eda6dca190b86731"
+    },
+    {
+      "file": "E1-036/REPORT.md",
+      "source": "simulation/outputs/E1-036/20261202-06/REPORT.md",
+      "sha256": "a5907e2cc0a7c8af7c3f6d0273ca42d1f49e227692512b846d6f3137149a77b4"
+    },
+    {
+      "file": "E1-036/route_boundary_test.log",
+      "source": "simulation/outputs/E1-036/20261202-06/route_boundary_test.log",
+      "sha256": "14f00be2375fb596273dbb7012a6e9f747c81e54ca45e5bf9db1821ead5bb225"
+    },
+    {
+      "file": "E1-036/app_bridge_test.log",
+      "source": "simulation/outputs/E1-036/20261202-06/app_bridge_test.log",
+      "sha256": "510a335f95cd2fdadc6aafe478d2cc7417bedd414733d5c5dca3f7308c86c83c"
+    },
+    {
+      "file": "E1-036/host_checks.json",
+      "source": "simulation/outputs/E1-036/20261202-04/host_checks.json",
+      "sha256": "e682faf0ca29987742017b87420943bfc97cf27663e15f4a1bad91d96cd1f2e6"
+    },
+    {
+      "file": "C-052/token_reuse_result.json",
+      "source": "simulation/outputs/C-052/20261202-02-incremental/token_reuse_result.json",
+      "sha256": "c6be207b6459f575e7ea48742327499a47066dc26b63a2a85155a2f9671cf19b"
+    },
+    {
+      "file": "D-046/studio_error_checks.py",
+      "source": "tests/test_inject_gateway_errors.py",
+      "sha256": "442c27a0f607a7f2a8a499474bff2c2f50e93f6d7804e63a05a49108b4db72ad"
+    },
+    {
+      "file": "M-068/final/passive-handshake.json",
+      "source": "simulation/outputs/M-068/20261202-02-receiver/passive-handshake.json",
+      "sha256": "969f8c6d813943951e5742f4e6d855315cf9f16ef23d3bbf69747b9caebab1fc"
+    },
+    {
+      "file": "E2-046/final/RUN_MANIFEST.json",
+      "source": "simulation/outputs/E2-046/20261202-raw-feedback/RUN_MANIFEST.json",
+      "sha256": "0d2a04f7bf93d40ad664edceb48cdbbe5b168213f9c75a18ef094dda8eaf00e6"
+    },
+    {
+      "file": "E2-046/final/test-1.log",
+      "source": "simulation/outputs/E2-046/20261202-raw-feedback/test-1.log",
+      "sha256": "56bb1a9695c21ac2a25ad3436b71049e508e241c24dff37a36798aa5fdceef52"
+    },
+    {
+      "file": "E2-046/final/test-2.log",
+      "source": "simulation/outputs/E2-046/20261202-raw-feedback/test-2.log",
+      "sha256": "0861440a8dac30297fdd4e0c4c5ab0da7000aebe76e3a344fa81a82877623d4b"
+    },
+    {
+      "file": "E2-046/final/test-3.log",
+      "source": "simulation/outputs/E2-046/20261202-raw-feedback/test-3.log",
+      "sha256": "15643100aa71d040b2d63cdb96092d5af3fa414891ca796ec18ea1b63e1a7d51"
+    },
+    {
+      "file": "E1-036/portable-tests/RUN_MANIFEST.json",
+      "source": "simulation/outputs/E1-036/20261202-07/RUN_MANIFEST.json",
+      "sha256": "b629e72d60d8c88f9c92384f1bd48307a14eb1abb70f585df7f281014440fde0"
+    },
+    {
+      "file": "E1-036/portable-tests/host_checks.json",
+      "source": "simulation/outputs/E1-036/20261202-07/host_checks.json",
+      "sha256": "3832c0188a8e5c70508ef1a7795a6b2f8bab10f04b9c2f29f5b57b98958c5597"
+    }
+  ],
+  "limits": [
+    "real gateway passive PULL/ACK and upstream LRN1 only",
+    "no live PULL_RESP, node command or RF payload test"
+  ],
+  "receiver_sha256": "02b5f2a169b4dc53ebc1dd389cd0ae9840aec1994b1c42cc45b3d459fafcce38"
+}

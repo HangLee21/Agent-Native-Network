@@ -1,0 +1,11 @@
+test_builds_a_bounded_lrc3_with_target_anchor_and_crc (test_topology_lrc3_m064.Lrc3Tests.test_builds_a_bounded_lrc3_with_target_anchor_and_crc) ... ok
+test_claim_receipt_marks_lrc3_accepted_not_executed (test_topology_lrc3_m064.Lrc3Tests.test_claim_receipt_marks_lrc3_accepted_not_executed) ... ok
+test_decodes_lra3_accepted_and_rejected (test_topology_lrc3_m064.Lrc3Tests.test_decodes_lra3_accepted_and_rejected) ... ok
+test_lra2_decoding_is_unchanged (test_topology_lrc3_m064.Lrc3Tests.test_lra2_decoding_is_unchanged) ... ok
+test_payload_limit_and_unicast_rules (test_topology_lrc3_m064.Lrc3Tests.test_payload_limit_and_unicast_rules) ... ok
+test_send_command_emits_a_pull_resp_with_lrc3 (test_topology_lrc3_m064.Lrc3Tests.test_send_command_emits_a_pull_resp_with_lrc3) ... ok
+
+----------------------------------------------------------------------
+Ran 6 tests in 0.000s
+
+OK

@@ -1,0 +1,9 @@
+test_ack_failure_receive_rebuild_and_worker_exit (test_gateway_recovery.RecoveryTests.test_ack_failure_receive_rebuild_and_worker_exit) ... gateway b827ebfffe32e2c1 (RHF2S008)
+UDP receiver recovering: [Errno 10051] injected receive failure
+UDP worker exited unexpectedly; restarting
+ok
+
+----------------------------------------------------------------------
+Ran 1 test in 3.101s
+
+OK

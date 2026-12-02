@@ -1,0 +1,42 @@
+{
+  "template_only": false,
+  "task_id": "D-046",
+  "run_id": "20261202-01-http-errors",
+  "started_at": null,
+  "timezone": "Asia/Shanghai",
+  "worktree": "D:\\Multi-Agent Network",
+  "git_commit": "42045fef90ae1251609b4d083da86a6c1e0aa483",
+  "dirty_files_sha256": {
+    "tools/mobile_gateway/inject.py": "3fa5f3a1c72acbebdb613867baad8de0ed78fb7e892738811e5f9fa811e958e7",
+    "tests/test_inject_gateway_errors.py": "442c27a0f607a7f2a8a499474bff2c2f50e93f6d7804e63a05a49108b4db72ad",
+    "simulation/outputs/D-046/20261202-01-http-errors/inject.before.py": "d4df7d7af7786abea95c7711291d4660e0ff0036abc8df002acac53777a3387c",
+    "simulation/outputs/D-046/20261202-01-http-errors/inject-minimal.patch": "4ec7011fb7bb611289c608b0b79446a5834db4aa5734b2155a02535557a768ce",
+    "tools/mobile_gateway/studio.py": "c1cc4c38ba8d49637c1d9704c43f0503314088bacbf7849a1b13c0ef460b0ae5",
+    "tools/mid_baseline/gateway_probe/topology_server.py": "8aacf8f5eb7b50e5b765ec26b6256cbae300bee15232822ba659c156201403be"
+  },
+  "command": [
+    "python -X utf8 -B -m unittest discover -s tests -p test_inject_gateway_errors.py -v",
+    "python -X utf8 -B -m unittest discover -s tests -p test_packets_m064.py -v",
+    "git apply --check --reverse simulation/outputs/D-046/20261202-01-http-errors/inject-minimal.patch"
+  ],
+  "python_executable": "C:\\environment\\python3.11\\python.exe",
+  "dependency_snapshot": {
+    "python": "3.11.5 (tags/v3.11.5:cce6ba9, Aug 24 2023, 14:38:34) [MSC v.1936 64 bit (AMD64)]"
+  },
+  "upstream_commit": null,
+  "data_and_weights_sha256": {},
+  "config_file": null,
+  "seeds": [],
+  "budget": "loopback HTTP only",
+  "output_directory": "D:\\Multi-Agent Network\\simulation\\outputs\\D-046\\20261202-01-http-errors",
+  "process_id": null,
+  "finished_at": "2026-12-02T14:52:31.067110+08:00",
+  "exit_code": 0,
+  "status": "passed",
+  "limitations": [
+    "Only local isolated HTTP and software responses tested; no real gateway, RF, hardware or formal Studio restart.",
+    "Initial fixture setup failed because run directory did not exist; failure saved in tests.txt, corrected fixture passed.",
+    "Before and after inject.py are untracked user work; only inject-minimal.patch is proposed for separate import."
+  ],
+  "review_reference": "coordination/tasks/M-068.md"
+}

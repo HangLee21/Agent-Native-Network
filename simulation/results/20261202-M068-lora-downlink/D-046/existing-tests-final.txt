@@ -1,0 +1,19 @@
+test_dedupes_same_observation_and_keeps_other_observers (test_packets_m064.PacketStoreTests.test_dedupes_same_observation_and_keeps_other_observers) ... ok
+test_detail_returns_payload_hex_and_upload_outbox (test_packets_m064.PacketStoreTests.test_detail_returns_payload_hex_and_upload_outbox) ... ok
+test_injection_record_roundtrip (test_packets_m064.PacketStoreTests.test_injection_record_roundtrip) ... ok
+test_query_filters_and_cursor (test_packets_m064.PacketStoreTests.test_query_filters_and_cursor) ... ok
+test_records_cursor_gap_without_inventing_rows (test_packets_m064.PacketStoreTests.test_records_cursor_gap_without_inventing_rows) ... ok
+test_rejects_invalid_payload_and_identity (test_packets_m064.PacketStoreTests.test_rejects_invalid_payload_and_identity) ... ok
+test_device_error_is_reported_and_edge_closed (test_packets_m064.SerialInjectorTests.test_device_error_is_reported_and_edge_closed) ... ok
+test_lora_rejects_non_loopback_base_and_gateway_failure (test_packets_m064.SerialInjectorTests.test_lora_rejects_non_loopback_base_and_gateway_failure) ... ok
+test_lora_transport_status_and_send (test_packets_m064.SerialInjectorTests.test_lora_transport_status_and_send) ... ok
+test_rejects_self_destination_oversize_and_bad_hex (test_packets_m064.SerialInjectorTests.test_rejects_self_destination_oversize_and_bad_hex) ... ok
+test_send_uses_configured_source_and_closes_edge (test_packets_m064.SerialInjectorTests.test_send_uses_configured_source_and_closes_edge) ... ok
+test_unconfigured_fails_closed_without_opening_a_port (test_packets_m064.SerialInjectorTests.test_unconfigured_fails_closed_without_opening_a_port) ... ok
+test_capture_and_inject_endpoints (test_packets_m064.StudioApiTests.test_capture_and_inject_endpoints) ... ok
+test_inject_rejects_cross_origin_and_bad_fields (test_packets_m064.StudioApiTests.test_inject_rejects_cross_origin_and_bad_fields) ... ok
+
+----------------------------------------------------------------------
+Ran 14 tests in 1.343s
+
+OK

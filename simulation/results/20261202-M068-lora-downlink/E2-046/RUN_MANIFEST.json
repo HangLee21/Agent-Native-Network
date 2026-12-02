@@ -1,0 +1,67 @@
+{
+  "template_only": false,
+  "task_id": "E2-046",
+  "run_id": "20261202-protocol-version",
+  "started_at": "2026-12-02T15:01:40.149522+08:00",
+  "timezone": "Asia/Shanghai",
+  "worktree": "D:\\Multi-Agent Network",
+  "git_commit": "42045fef90ae1251609b4d083da86a6c1e0aa483",
+  "dirty_files_sha256": {
+    "tools/mid_baseline/gateway_probe/topology_server.py": "412561598ff995c653dfc456c430a467f51b9ad953ccd9402d6c0316b4742a83",
+    "tests/mid_baseline/test_lora_downlink_e2046.py": "2dec52444b6a0722c7ee3cdad5241e5d39bbf7f0589da684d4b797e82c224a9a",
+    "tests/test_topology_lrc3_m064.py": "64ecafdef7437019e4e34550456292d05ea06d01f189b924eb5b7310769c13ed"
+  },
+  "command": [
+    [
+      "C:\\environment\\python3.11\\python.exe",
+      "-m",
+      "unittest",
+      "discover",
+      "-s",
+      "tests/mid_baseline",
+      "-p",
+      "test_lora_downlink_e2046.py",
+      "-v"
+    ],
+    [
+      "C:\\environment\\python3.11\\python.exe",
+      "-m",
+      "unittest",
+      "discover",
+      "-s",
+      "tests/mid_baseline",
+      "-p",
+      "test_gateway_recovery.py",
+      "-v"
+    ],
+    [
+      "C:\\environment\\python3.11\\python.exe",
+      "-m",
+      "unittest",
+      "discover",
+      "-s",
+      "tests",
+      "-p",
+      "test_topology_lrc3_m064.py",
+      "-v"
+    ]
+  ],
+  "python_executable": "C:\\environment\\python3.11\\python.exe",
+  "dependency_snapshot": "Python stdlib and local repository modules",
+  "upstream_commit": null,
+  "data_and_weights_sha256": {},
+  "config_file": null,
+  "seeds": [],
+  "budget": null,
+  "output_directory": "D:\\Multi-Agent Network\\simulation\\outputs\\E2-046\\20261202-protocol-version",
+  "process_id": 46428,
+  "finished_at": "2026-12-02T15:01:47.012902+08:00",
+  "exit_code": 0,
+  "status": "completed",
+  "limitations": [
+    "Synthetic loopback only; no physical gateway, RF, device or production service.",
+    "Version 1 downlink is intentionally disabled and not tested on hardware.",
+    "TX_ACK NONE is scheduling acceptance only."
+  ],
+  "review_reference": null
+}

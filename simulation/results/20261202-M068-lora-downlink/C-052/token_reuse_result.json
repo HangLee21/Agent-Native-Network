@@ -1,0 +1,8 @@
+{
+  "source_sha256": "412561598ff995c653dfc456c430a467f51b9ad953ccd9402d6c0316b4742a83",
+  "first_id": "0000000000000001",
+  "second_id": "0000000000000002",
+  "reused_token": "1234",
+  "second_status_after_replayed_old_ack": "accepted",
+  "note": "forced legal random collision and delayed duplicate ACK, in memory only"
+}

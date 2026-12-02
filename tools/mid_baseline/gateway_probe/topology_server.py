@@ -27,6 +27,11 @@ STALE_AFTER_MS = 30000         # a node silent this long is shown as stale
 # visible for half a minute; retention is about not replaying yesterday's fleet.
 RETENTION_MS = 300000            # 5 min default
 GATEWAY_OBSERVE_S = 30      # a gateway silent this long is not observed
+PULL_ENDPOINT_TTL_S = 30
+TX_ACK_TIMEOUT_S = 30
+TX_TOKEN_QUARANTINE_S = 120
+TX_PENDING_LIMIT = 64
+TX_TOKEN_RESERVATION_LIMIT = 4096
 
 KNOWN_GATEWAYS = {"b827ebfffe32e2c1": "RHF2S008", "a4f00fe57b830000": "E870L-470"}   # friendly names only; identity comes from the wire
 
@@ -49,10 +54,8 @@ def mac_text(raw):
 
 
 # ---------------------------------------------------------------- downlink (LRC2 / LRA2)
-# The uplink is receiver-only by nature, but the same socket can carry commands back: the
-# gateway's address is learned from the datagrams it sends, and a Semtech PULL_RESP (type 3)
-# with a `txpk` body makes it transmit. The node answers with an LRA2 receipt over the air,
-# which we match back to the command by its 8-byte id.
+# PULL_RESP uses the endpoint learned from the gateway's PULL_DATA. TX_ACK reports
+# gateway scheduling; LRA2/LRA3 independently report the addressed node's result.
 LRC2 = struct.Struct("<4sBBH6sHIIQIIII")
 LRC3 = struct.Struct("<4sBBH6sHIIQI6sBB")
 LRA3 = struct.Struct("<4sBBH6sHIIQIIII")
@@ -126,7 +129,21 @@ class Topology:
         self.node_numbers = {}     # observer mac -> number learned from header byte 35
         self.frames = 0
         self.resets = 0        # recvfrom OSErrors recovered from
-        self.pull_acks = 0      # PULL_ACK from the gateway: proves it saw our PULL_DATA
+        self.pull_acks = 0      # legacy counter, not evidence of gateway downlink readiness
+        self.pull_data_count = 0
+        self.pull_acks_sent = 0
+        self.last_push_version = None
+        self.last_pull_version = None
+        self.pull_ack_ok = False
+        self.last_pull_mono = None
+        self.pull_seen_mono = None
+        self.pull_eui = None
+        self.tx_pending = {}
+        # Pending tokens have an infinite reservation; completed tokens cool down.
+        self.tx_tokens = {}
+        # A restarted process has lost its prior token history. Mark commands sent
+        # in this window as potentially ambiguous without hiding gateway feedback.
+        self.tx_ack_trust_after = time.monotonic() + TX_TOKEN_QUARANTINE_S
         self.worker_state = 'starting'
         self.worker_error = None
         self.last_worker_error = None
@@ -143,17 +160,13 @@ class Topology:
         self.bad = 0
         self.last_rx = None
         self.last_rx_by = {}     # observer mac -> last frame time
+        self.last_rx_monotonic = {}
         self.channel = None
         self.freq = None
         # Learned from the PUSH_DATA header of whichever gateway is actually sending, so a
         # replacement gateway needs no code change and the old one keeps working.
         self.gateway_eui = None
         self.last_gateway = None   # any datagram, including PULL_DATA keepalives
-
-    def note_addr(self, addr):
-        """Remember where the gateway is so a command can be sent back on this socket."""
-        with self.lock:
-            self.gateway_addr = addr
 
     def note_command(self, entry):
         self.commands.append(entry)
@@ -162,7 +175,11 @@ class Topology:
     def claim_receipt(self, receipt):
         """Match an LRA2 to the command that produced it."""
         for entry in reversed(self.commands):
-            if entry["cmd_id"] == receipt["cmd_id"]:
+            if (entry["cmd_id"] == receipt["cmd_id"] and
+                    all(entry.get(k) == receipt.get(k) for k in
+                        ("target", "target_boot", "report_seq", "operation")) and
+                    entry.get("gateway_eui") == self.gateway_eui and
+                    receipt.get("status") in (2, 3)):
                 entry["receipt"] = receipt
                 if receipt.get("operation") == "send":
                     entry["state"] = "accepted" if receipt.get("accepted") else "rejected"
@@ -197,11 +214,17 @@ class Topology:
                     self.retired_boots.clear()
                     self.uplink_samples.clear()
                     self.last_rx_by.clear()
+                    self.last_rx_monotonic.clear()
                     self.node_numbers.clear()
                     self.last_rx = None
                     self.channel = None
                     self.freq = None
                     self.frames = self.lrn1 = self.foreign = self.bad = 0
+                    self.gateway_addr = self.pull_eui = self.pull_seen_mono = None
+                    self.pull_ack_ok = False
+                    self.last_pull_mono = None
+                    self.last_push_version = self.last_pull_version = None
+                    retire_pending(self, "unknown_gateway_changed")
                 else:
                     log("gateway %s (%s)" % (eui, self.gateway_name(eui)))
                 self.gateway_eui = eui
@@ -217,7 +240,7 @@ class Topology:
             return
         with self.lock:
             self.frames += 1
-            if raw[:4] == b"LRA2" and len(raw) == 48:
+            if raw[:4] in (b"LRA2", b"LRA3") and len(raw) == 48:
                 # A command receipt travels over the same radio path as the reports.
                 try:
                     receipt = decode_receipt(raw)
@@ -272,6 +295,7 @@ class Topology:
             # Age must be per observer: a single global timestamp makes a dead node
             # look as fresh as whichever node transmitted most recently.
             self.last_rx_by[observer] = time.time()
+            self.last_rx_monotonic[observer] = time.monotonic()
             # Header byte 35 carries the device's own number, so names are learned from the
             # air and no roster file has to be maintained as the fleet grows.
             number = raw[35]
@@ -423,6 +447,7 @@ class Topology:
             for observer in expired:
                 self.reports.pop(observer, None)
                 self.last_rx_by.pop(observer, None)
+                self.last_rx_monotonic.pop(observer, None)
                 self.uplink_samples.pop(observer, None)
             # Fold a wifi-host row onto the node that owns that adapter: the USB adapter has
             # its own MAC, so without this the same board shows up twice in the viewer.
@@ -473,8 +498,14 @@ class Topology:
                                               and (now - self.last_gateway) <= GATEWAY_OBSERVE_S),
                     "retention_ms": RETENTION_MS,
                     "row_hist": self.row_hist,
-                    "gateway_last_pull_age_ms": int((now - self.last_gateway) * 1000)
+                    "gateway_last_pull_age_ms": max(0, int((time.monotonic() - self.last_pull_mono) * 1000))
+                                                 if self.last_pull_mono is not None else None,
+                    "gateway_last_seen_age_ms": int((now - self.last_gateway) * 1000)
                                                  if self.last_gateway else None,
+                    "gateway_last_push_version": self.last_push_version,
+                    "gateway_last_pull_version": self.last_pull_version,
+                    "route_ready": route_ready(self),
+                    "downlink_endpoint": ("%s:%d" % self.gateway_addr) if route_ready(self) else None,
                     "identity_verified": bool(self.gateway_eui),
                     "recent_threshold_ms": STALE_AFTER_MS,
                     "port": None,
@@ -493,6 +524,8 @@ class Topology:
                     "last_ack_error": self.last_ack_error,
                     "worker_restarts": self.worker_restarts,
                     "pull_acks": self.pull_acks,
+                    "pull_data_count": self.pull_data_count,
+                    "pull_acks_sent": self.pull_acks_sent,
                     "ack_errors": self.ack_errors,
                 },
                 "reports": rows,
@@ -517,10 +550,71 @@ def claim_port(port):
     return True
 
 
+def route_ready(topology):
+    """Caller holds topology.lock."""
+    return bool(topology.worker_state == 'running' and topology.sock is not None and
+                topology.gateway_addr is not None and topology.pull_eui == topology.gateway_eui and
+                topology.last_pull_version == 2 and
+                topology.pull_ack_ok and
+                topology.pull_seen_mono is not None and
+                time.monotonic() - topology.pull_seen_mono <= PULL_ENDPOINT_TTL_S)
+
+
+def retire_token(topology, token, now):
+    """Keep a used token unavailable for a bounded late-datagram window."""
+    topology.tx_tokens[token] = now + TX_TOKEN_QUARANTINE_S
+
+
+def retire_pending(topology, status):
+    """Caller holds topology.lock; preserve tokens across socket/EUI changes."""
+    now = time.monotonic()
+    for token, pending in topology.tx_pending.items():
+        pending["entry"]["gateway_tx_status"] = status
+        retire_token(topology, token, now)
+    topology.tx_pending.clear()
+
+
+def expire_tx_pending(topology):
+    """Caller holds topology.lock; a timeout is unknown, not delivery failure."""
+    now = time.monotonic()
+    for token, pending in list(topology.tx_pending.items()):
+        if now >= pending["expires"]:
+            pending["entry"]["gateway_tx_status"] = "unknown_timeout"
+            del topology.tx_pending[token]
+            retire_token(topology, token, now)
+    for token, expires in list(topology.tx_tokens.items()):
+        if expires <= now:
+            del topology.tx_tokens[token]
+
+
+def handle_tx_ack(topology, data, addr):
+    if len(data) < 12:
+        return
+    try:
+        if len(data) == 12:
+            error = "NONE"
+        else:
+            error = json.loads(data[12:].decode("utf-8"))["txpk_ack"]["error"]
+            if not isinstance(error, str) or not error:
+                return
+    except (ValueError, KeyError, TypeError, UnicodeError):
+        return
+    with topology.lock:
+        expire_tx_pending(topology)
+        pending = topology.tx_pending.get(data[1:3])
+        if not pending or pending["eui"] != data[4:12].hex() or pending["addr"] != addr:
+            return
+        entry = pending["entry"]
+        entry["gateway_tx_status"] = "accepted" if error == "NONE" else "rejected"
+        entry["gateway_tx_error"] = error
+        entry["gateway_tx_ack_at_ms"] = int(time.time() * 1000)
+        del topology.tx_pending[data[1:3]]
+        retire_token(topology, data[1:3], time.monotonic())
+
+
 def udp_loop(topology, port, stop, *, socket_factory=None):
     """Own the UDP socket, rebuilding it after errors without restarting HTTP."""
     delay = 0.25
-    last_pull = 0.0
     while not stop.is_set():
         sock = None
         try:
@@ -540,44 +634,49 @@ def udp_loop(topology, port, stop, *, socket_factory=None):
                 topology.worker_state = 'running'
                 topology.worker_error = None
             while not stop.is_set():
-                now_t = time.time()
-                if topology.gateway_addr is not None and topology.gateway_eui and now_t - last_pull >= 10.0:
-                    last_pull = now_t
-                    # PULL_DATA window: without this keepalive the gateway silently drops every
-                    # PULL_RESP we send, so a downlink command never reaches the air.
-                    try:
-                        sock.sendto(bytes([2, 0, 0, 2]) + bytes.fromhex(topology.gateway_eui), topology.gateway_addr)
-                    except (OSError, ValueError):
-                        pass
                 try:
                     data, addr = sock.recvfrom(65535)
                 except socket.timeout:
                     continue
                 delay = 0.25
-                if len(data) < 4:
+                if len(data) < 12 or data[0] not in (1, 2):
                     continue
                 version, token, mtype = data[0], data[1:3], data[3]
-                if mtype == 4:
-                    with topology.lock:
-                        topology.pull_acks += 1
-                    topology.note_addr(addr)
+                if mtype == 5 and version == 2:
+                    handle_tx_ack(topology, data, addr)
                     continue
                 if mtype not in (0, 2):
                     continue
-                topology.note_addr(addr)
+                topology.note_gateway(data[4:12].hex())
+                if mtype == 2:
+                    with topology.lock:
+                        topology.gateway_addr = addr
+                        topology.pull_eui = data[4:12].hex()
+                        topology.pull_seen_mono = time.monotonic()
+                        topology.last_pull_mono = topology.pull_seen_mono
+                        topology.last_pull_version = version
+                        topology.pull_ack_ok = False
+                        topology.pull_data_count += 1
+                else:
+                    with topology.lock:
+                        topology.last_push_version = version
                 try:
                     sock.sendto(bytes([version]) + token + bytes([1 if mtype == 0 else 4]), addr)
+                    if mtype == 2:
+                        with topology.lock:
+                            topology.pull_acks_sent += 1
+                            topology.pull_ack_ok = True
                 except OSError as exc:
                     # The received datagram remains valid even if its ACK cannot leave.
                     with topology.lock:
                         topology.ack_errors += 1
                         topology.last_ack_error = '%s: %s' % (type(exc).__name__, exc)
-                if len(data) >= 12:
-                    topology.note_gateway(data[4:12].hex())
                 if mtype == 0 and len(data) > 12:
                     try:
                         payload = json.loads(data[12:].decode('utf-8', 'replace'))
                         packets = payload.get('rxpk') or []
+                        if isinstance(packets, dict):
+                            packets = [packets]
                         if not isinstance(packets, list):
                             continue
                         for packet in packets:
@@ -598,8 +697,11 @@ def udp_loop(topology, port, stop, *, socket_factory=None):
         finally:
             with topology.lock:
                 if topology.sock is sock:
+                    retire_pending(topology, "unknown_socket_closed")
                     topology.sock = None
                 topology.gateway_addr = None
+                topology.pull_eui = topology.pull_seen_mono = None
+                topology.pull_ack_ok = False
                 if stop.is_set():
                     topology.worker_state = 'stopped'
             if sock is not None:
@@ -666,20 +768,51 @@ def send_command(topology, target, target_boot, report_seq, operation, value=0,
         "data": base64.b64encode(frame).decode("ascii"),
     }
     body = json.dumps({"txpk": txpk}, separators=(",", ":")).encode("ascii")
-    packet = bytes([2]) + b"\x00\x00" + bytes([3]) + body     # PULL_RESP
     with topology.lock:
-        if topology.worker_state != 'running' or topology.gateway_addr is None or topology.sock is None:
-            raise RuntimeError("接收服务未就绪或网关尚未联系本机，不能下发命令")
+        expire_tx_pending(topology)
+        now = time.monotonic()
+        if not route_ready(topology):
+            raise RuntimeError("接收服务未就绪或网关下行端点已过期，不能下发命令")
+        record = topology.reports.get(target)
+        received = topology.last_rx_monotonic.get(target)
+        if (ttl_ms <= 0 or not record or received is None or
+                record['report']['observer_boot'] != target_boot or
+                record['report']['report_seq'] != report_seq or
+                now - received >= ttl_ms / 1000):
+            raise ValueError("target LRN1 anchor missing, changed or expired")
+        if len(topology.tx_pending) >= TX_PENDING_LIMIT:
+            raise RuntimeError("too many outstanding gateway acknowledgements")
+        if len(topology.tx_tokens) >= TX_TOKEN_RESERVATION_LIMIT:
+            raise RuntimeError("gateway token cooldown capacity reached; try later")
+        start = int.from_bytes(os.urandom(2), 'big')
+        for offset in range(65536):
+            token = ((start + offset) % 65536).to_bytes(2, 'big')
+            if token not in topology.tx_tokens:
+                break
+        else:
+            raise RuntimeError("unable to allocate gateway token")
         addr = topology.gateway_addr
-        topology.sock.sendto(packet, addr)
-    entry = {
-        "cmd_id": "%016x" % cmd_id, "target": target, "target_boot": target_boot,
-        "report_seq": report_seq, "operation": operation, "value": value,
-        "ttl_ms": ttl_ms, "frame_hex": frame.hex(), "sent_at_ms": int(time.time() * 1000),
-        "gateway": addr[0], "state": "sent", "receipt": None,
-        "dst": dst, "payload_hex": payload_hex, "payload_bytes": len(bytes.fromhex(payload_hex)) if payload_hex else 0,
-    }
-    topology.note_command(entry)
+        entry = {
+            "cmd_id": "%016x" % cmd_id, "target": target, "target_boot": target_boot,
+            "report_seq": report_seq, "operation": operation, "value": value,
+            "ttl_ms": ttl_ms, "frame_hex": frame.hex(), "sent_at_ms": int(time.time() * 1000),
+            "gateway": addr[0], "gateway_eui": topology.gateway_eui, "state": "sent", "receipt": None,
+            "gateway_tx_status": "pending", "gateway_tx_error": None,
+            "gateway_tx_restart_window": now < topology.tx_ack_trust_after,
+            "dst": dst, "payload_hex": payload_hex, "payload_bytes": len(bytes.fromhex(payload_hex)) if payload_hex else 0,
+        }
+        topology.note_command(entry)
+        topology.tx_tokens[token] = float('inf')
+        topology.tx_pending[token] = {"entry": entry, "addr": addr, "eui": topology.gateway_eui,
+                                      "expires": now + TX_ACK_TIMEOUT_S}
+        try:
+            topology.sock.sendto(bytes([2]) + token + bytes([3]) + body, addr)
+        except OSError:
+            del topology.tx_pending[token]
+            retire_token(topology, token, time.monotonic())
+            entry['state'] = 'send_error'
+            entry['gateway_tx_status'] = 'not_sent'
+            raise
     return entry
 
 
@@ -695,12 +828,14 @@ def handler_for(topology):
     class Handler(BaseHTTPRequestHandler):
         def do_GET(self):                                # noqa: N802 - stdlib naming
             if self.path.split("?")[0] == "/api/v1/lora/commands":
-                body = json.dumps({
-                    "schema": "lora.commands.v1",
-                    "gateway_addr": ("%s:%d" % topology.gateway_addr)
-                                    if topology.gateway_addr else None,
-                    "commands": list(reversed(topology.commands))[:20],
-                }, ensure_ascii=False).encode("utf-8")
+                with topology.lock:
+                    expire_tx_pending(topology)
+                    body = json.dumps({
+                        "schema": "lora.commands.v1",
+                        "gateway_addr": ("%s:%d" % topology.gateway_addr)
+                                        if topology.gateway_addr else None,
+                        "commands": list(reversed(topology.commands))[:20],
+                    }, ensure_ascii=False).encode("utf-8")
                 self.send_response(200)
                 self.send_header("Content-Type", "application/json; charset=utf-8")
                 self.send_header("Content-Length", str(len(body)))

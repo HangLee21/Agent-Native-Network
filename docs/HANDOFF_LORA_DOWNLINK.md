@@ -8,20 +8,16 @@
 
 ---
 
-## 1. 一句话问题
+## 1. 复核结论（2026-12-02，M-068）
 
-**网关通过 470 MHz 下发的 LRC3 控制帧，节点收不到，因此无法让节点发起业务包。**
+现场曾经发起业务指令后看不到目标收到的回执。下行要分别核对三件事：网关的 UDP 下行通道是否可用，目标板是否成功解出控制帧，目的节点是否收到最终业务载荷。第 5 节保留当时的观察值。
 
-拆开看是**两个独立缺陷**，两个都要修：
+- 标准 Semtech UDP 中，网关从下行套接字发 `PULL_DATA`，服务器回 `PULL_ACK`。服务器随后对该端点发 `PULL_RESP`，网关回带同一 token 的 `TX_ACK`。[协议原文 §5–6](https://github.com/Lora-net/packet_forwarder/blob/master/PROTOCOL.TXT)
+- 旧服务器向上行来源反向发保活，且任何 UDP 报文都可能覆盖下行目的端口；实际入口还会漏处理 LRA3。所以下行报文提交、网关确认、节点回执和最终目的收件要分层看。
+- 旧固件在 `role=tx` 的上报 TX_DONE 后已有 listen 调用，但这一角色不更新 `lora_ref_rx_frames`；旧探针主要统计通过旧格式校验的 LRN1。历史零计数无法判断特定 LRC3 有没有被辐射。可靠的空口证据是匹配命令身份和内容的解码记录。
+- LRC3 的固定头为 44 字节，末尾另有 4 字节 CRC32。无载荷时整帧才是 48 字节。`tmst` 为集中器的 32 位微秒计数；是否同步 NTP 不决定能否定时发射。
 
-| # | 缺陷 | 证据强度 |
-|---|---|---|
-| **A** | 节点在 `role=tx`（只发上报）时**根本不接收**，两次上行之间收不到任何帧 | **已确证** |
-| **B** | 网关（E870-L）**没有把 PULL_RESP 辐射到空中**，也不回 PULL_ACK | **已确证（空中探针法）** |
-
-只修 A 不够（网关没发），只修 B 也不够（节点没在听）。
-
----
+- 实机复测（仅握手）：2026-12-02 对 8780 完成授权重启，观察到 E870-L v2 自 192.168.137.11:63300 发起 PULL。约 24 s 内 PULL_DATA / 成功回送 PULL_ACK 各从 3 增至 5，LRN1 从 4 增至 10。没有发送控制或业务指令。见[修复和实测记录](../simulation/results/20261202-M068-lora-downlink/REPORT.md)。
 
 ## 2. 系统背景
 
@@ -40,7 +36,7 @@
 |---|---|---|
 | `role=0` off | 电台关闭 | — |
 | `role=1` rx | **只接收**，常驻 470.5 MHz | 接收正常 |
-| `role=2` tx | **只上报**，每 10 秒发一帧 LRN1 | 发完不回接收，**聋的** |
+| `role=2` tx | 监听控制帧，间歇发送 LRN1 与控制回执 | 修复收包计数；新版实机接收待验 |
 | `role=3` link | 2.4G LoRa 当链路层 | 保留代码但不启用 |
 
 ### 2.3 LRN1 上报格式（节点 → 网关）
@@ -54,7 +50,7 @@
        | wifi_rssi | serial_err | battery | wifi_channel | host_wifi_suffix(4)
 ```
 
-### 2.4 LRC3 下发格式（网关 → 节点，48 字节头 + payload + 4 CRC）
+### 2.4 LRC3 下发格式（网关 → 节点，44 字节头 + payload + 4 字节 CRC32）
 
 ```
 "LRC3" | ver=1 | op=3 | len(2) | 目标 MAC(6) | 保留(2)=0 | boot(4) | report_seq(4)
@@ -108,7 +104,7 @@
 
 ```
 firmware/flight_link/mid_baseline/field_agent/
-  idf/main/app_main.c        命令分发、路由、业务包、LRC3 回调用 lrc3_send
+  idf/main/app_main.c        命令分发、路由、业务包；LRC3 经 lora_send_enqueue 交主任务 lora_send_tick
   lora_ref/runtime.c         worker：role 分支、上行发送、接收、状态暴露
   lora_ref/port.c            LR1121 端口层：switch / listen / rx / tx / tx_done
   lora_ref/flight_control.c  LRC2/LRC3 解析、LRA2/LRA3 回执、reject 原因码
@@ -133,7 +129,7 @@ $env:PATH = @("$tools\xtensa-esp-elf\esp-14.2.0_20241119\xtensa-esp-elf\bin",
 ### 4.3 刷机
 
 ```powershell
-python tools\mid_baseline\fleet\flash_nodes.py --only eora-air-02 <包含 images\mid_edge.bin 的目录>
+python tools\mid_baseline\fleet\flash_nodes.py --only eora-air-02 <指向 images\mid_edge.bin 文件的完整路径>
 ```
 
 > 刷机会 stop/start `node_reader`，**打开串口会让 ESP32 复位**，RAM 计数清零。
@@ -157,7 +153,7 @@ python tools\mid_baseline\fleet\flash_nodes.py --only eora-air-02 <包含 images
 
 ## 5. 已确证的实验与证据
 
-### 5.1 节点接收能力正常（关键对照）
+### 5.1 接收角色曾解出上报帧（历史对照）
 
 把 03 设为 `role=rx`（470.5 常驻接收），02 正常发上行：
 
@@ -169,7 +165,7 @@ rx_rssi = -31 dBm, rx_snr = 14
 
 **LR1121 的 470M 接收通路、天线、参数都正常。**
 
-### 5.2 role=tx 下收不到任何帧
+### 5.2 旧 role=tx 的接收计数为零
 
 同一块板（02）在 `role=tx`：
 
@@ -181,9 +177,9 @@ lora_ref_last_rx_ms= 0
 attempted = 14, submitted = 14   (上行正常)
 ```
 
-**即使同一空域里有别的节点在发上行，它也一帧都收不到。**
+该版本的 role=tx 不更新这两个接收指标；这组记录能确认上行提交，无法从中判断是否解出过下行。
 
-### 5.3 网关没有辐射下行
+### 5.3 历史空中探针未观察到计数变化
 
 把 02、04 都设 `role=off`，确认空中静默（探针 03 的计数 15 秒不变），
 然后通过 Studio 连续提交 **10 条下行**：
@@ -193,9 +189,9 @@ BEFORE  rx_frames=10  rx_bad=3  last_rx=77766
 AFTER   rx_frames=10  rx_bad=3  last_rx=77766     ← 完全不变
 ```
 
-**这 10 条下行没有产生任何射频。**
+十次尝试均未观察到这几个旧计数变化；探针的帧过滤和服务器的 UDP 路由均会影响这一现象。
 
-### 5.4 网关从不回 PULL_ACK
+### 5.4 旧服务的反向 PULL_ACK 计数
 
 接收器里新增 `pull_acks` 计数（Semtech UDP type=4）：
 
@@ -203,9 +199,9 @@ AFTER   rx_frames=10  rx_bad=3  last_rx=77766     ← 完全不变
 上行正常（frames=8）、持续 40 秒，pull_acks 始终 = 0
 ```
 
-按协议网关必须回 PULL_ACK。不回 → 说明它没有接受我们的下行控制报文。
+服务器负责回 PULL_ACK。此处观察的是错误方向，无法据此判定下行通路是否建立。
 
-### 5.5 已排除的项
+### 5.5 当时检查过的设置
 
 | 怀疑 | 排除方式 |
 |---|---|
@@ -213,22 +209,22 @@ AFTER   rx_frames=10  rx_bad=3  last_rx=77766     ← 完全不变
 | 网关 ID 错 | 截图确认 `a4f00fe57b83000` |
 | 频段不含 470.5 | CN470 中心 470.6/471.4，470.5 是信道 1（DR5=SF7BW125） |
 | LRC3 布局/CRC 错 | 网关 `<4sBBH6sHIIQI6sBB>` 与固件逐字节核对一致 |
-| 回调未注册 | 已注册 `lrc3_send`（`fc_set_send_handler`） |
+| 回调注册 | 旧代码的提前注册被初始化清空，真正生效的是队列创建后的 lora_send_enqueue |
 | IQ 极性 | txpk 已显式 `"ipol": false` |
-| 周期未发 PULL_DATA | 已每 10 秒发送，格式正确 |
-| `tmst` | 已移除（网关时钟是 1970，绝对时间戳无意义） |
+| 下行握手 | 旧实现误由 PC 主动发 PULL_DATA。应核对网关发起的 PULL 与 PC 回送的 ACK。 |
+| `tmst` | 此实现选即时发送。定时模式依赖同一集中器的计数和新鲜排程窗口，与日历时间独立。 |
 
 ---
 
-## 6. 当前代码状态
+## 6. 修复前的代码和计数（历史版本 42045fe）
 
-### 6.1 已保留的修复（有效）
+### 6.1 相关历史提交
 
 | 提交 | 内容 |
 |---|---|
 | `f98a262` | 注册 `lrc3_send` 发送回调（之前 `send_fn` 为空，命令被受理却不发包） |
 | `b487420` | role=2 发完上行后回到接收（位置在 tx_done 之后） |
-| `e517eb3` | 网关补 PULL_DATA 保活（之前完全没有） |
+| `e517eb3` | 当时尝试由 PC 主动发 PULL_DATA，此方向已纠正。 |
 | `9a2f181` | role=2 收到的字节计入 `rx_bad`（建立可观测性） |
 | `a968522` | 网关撤掉 `tmst`、加 `ncrc`；角色接收计数 |
 | `2dc8d4b` | role=2 改用 `lref_port_switch(&e.config)`（**仍然收不到**） |
@@ -240,7 +236,7 @@ AFTER   rx_frames=10  rx_bad=3  last_rx=77766     ← 完全不变
 
 | 字段 | 含义 |
 |---|---|
-| `lora_ref_rx_frames` | 成功接收的 LoRa 帧数（**唯一可信的接收判据**） |
+| `lora_ref_rx_frames` | 旧版只计通过探针格式检查的特定上报，role=tx 不更新。需结合固件版本解读。 |
 | `lora_ref_last_rx_ms` | 最后一次接收时刻（0 = 从未） |
 | `rx_bad` | `lref_port_rx` 返回 -2 的次数（CRC/头错**或接收超时**，不能证明收到了） |
 | `skipped` | role=2 里 listen/switch 失败次数（当前被借用） |
@@ -251,7 +247,7 @@ AFTER   rx_frames=10  rx_bad=3  last_rx=77766     ← 完全不变
 
 ---
 
-## 7. 建议的修改方案
+## 7. 交接时的候选方案（历史假设，以第 1 节和修复报告为准）
 
 ### 7.1 缺陷 A：改成"常驻接收 + 定时发射"的单一角色
 
@@ -271,7 +267,7 @@ AFTER   rx_frames=10  rx_bad=3  last_rx=77766     ← 完全不变
   4. 任何 SPI/超时错误 → 走现有 recovery
 ```
 
-这与 LoRaWAN Class A 终端一致；`role=3`（2.4G LoRa 链路）保持现状不启用。
+这是自定义的半双工常驻接收模式；`role=3`（2.4G LoRa 链路）保持现状不启用。
 
 **验收标准**：`role` 固定为一个值时，
 - `attempted/submitted` 持续增长（上行正常）
@@ -297,11 +293,11 @@ AFTER   rx_frames=10  rx_bad=3  last_rx=77766     ← 完全不变
 **验收标准（不需要节点配合）**：
 把 03 设为 `role=rx` 当空中探针，提交 1 条下行，
 03 的 `lora_ref_rx_frames`（或 `rx_bad`）必须发生变化。
-没变化就是网关没发。
+旧计数没有变化时，仍需检查是否实际从正确的下行端口送出 PULL_RESP、对应 TX_ACK 的结果以及探针对 LRC3 的解码口径。
 
 ---
 
-## 8. 验证手册（照做即可）
+## 8. 历史现场命令（8.2 会复位设备，8.3 会发送真实业务指令）
 
 ### 8.1 看节点状态（不占串口）
 
@@ -363,7 +359,7 @@ curl.exe -s -X POST http://127.0.0.1:8794/api/v1/inject `
 | `firmware/flight_link/mid_baseline/field_agent/lora_ref/runtime.c` | **worker 主循环、role 分支（缺陷 A 在这里改）** |
 | `firmware/flight_link/mid_baseline/field_agent/lora_ref/port.c` | LR1121 端口层：switch/listen/rx/tx/tx_done |
 | `firmware/flight_link/mid_baseline/field_agent/lora_ref/flight_control.c` | LRC3 解析与回执、拒绝原因码 |
-| `firmware/flight_link/mid_baseline/field_agent/idf/main/app_main.c` | 命令分发、`lrc3_send` 回调、路由提交 |
+| `firmware/flight_link/mid_baseline/field_agent/idf/main/app_main.c` | 命令分发、LRC3 入队和主任务路由提交 |
 | `tools/mid_baseline/gateway_probe/topology_server.py` | **PULL_RESP / PULL_DATA / txpk（缺陷 B 在这里改）** |
 | `tools/mobile_gateway/inject.py` | Studio → 网关的命令转发 |
 | `/home/eora/eora/node_reader.py` | 树莓派侧：状态轮询、WiFi 邻居上报、记录推送 |

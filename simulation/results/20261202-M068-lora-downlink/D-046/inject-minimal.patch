@@ -1,0 +1,22 @@
+--- a/tools/mobile_gateway/inject.py
++++ b/tools/mobile_gateway/inject.py
+@@ -164,6 +164,19 @@
+         body = dict(target=origin, dst=dst, payload_hex=payload_hex, operation='send', ttl_ms=30000)
+         try:
+             reply = self.requester(url, body)
++        except urllib.error.HTTPError as exc:
++            try:
++                error_body = exc.read(65537)
++                detail = json.loads(error_body.decode('utf-8')) if len(error_body) <= 65536 else None
++                reason = detail.get('error') if isinstance(detail, dict) else None
++                reason = reason.strip()[:400] if isinstance(reason, str) and reason.strip() else None
++            except (OSError, ValueError, UnicodeError):
++                reason = None
++            finally:
++                exc.close()
++            self.last_error = reason or ('HTTP ' + str(exc.code) + ' without a valid gateway error')
++            prefix = 'LoRa gateway rejected the command: ' if 400 <= exc.code < 500 else 'LoRa gateway HTTP ' + str(exc.code) + ': '
++            raise InjectError(prefix + self.last_error) from exc
+         except (OSError, ValueError, urllib.error.URLError) as exc:
+             self.last_error = str(exc)
+             raise InjectError('LoRa gateway unavailable: ' + str(exc)) from exc

@@ -1,0 +1,9 @@
+test_udp_http_and_receipts (test_lora_downlink_e2046.Downlink.test_udp_http_and_receipts) ... gateway b827ebfffe32e2c1 (RHF2S008)
+UDP receiver recovering: [Errno 10051] injected socket failure
+gateway changed b827ebfffe32e2c1 -> 0101010101010101
+ok
+
+----------------------------------------------------------------------
+Ran 1 test in 2.308s
+
+OK

@@ -1,0 +1,11 @@
+test_200_rejection_remains_rejected (test_inject_gateway_errors.GatewayErrors.test_200_rejection_remains_rejected) ... ok
+test_non_json_and_unexpected_json_http_errors (test_inject_gateway_errors.GatewayErrors.test_non_json_and_unexpected_json_http_errors) ... ok
+test_real_gateway_handler_returns_missing_anchor (test_inject_gateway_errors.GatewayErrors.test_real_gateway_handler_returns_missing_anchor) ... ok
+test_rejection_survives_studio_http_endpoint (test_inject_gateway_errors.GatewayErrors.test_rejection_survives_studio_http_endpoint) ... ok
+test_success_preserves_states_and_no_automatic_retry (test_inject_gateway_errors.GatewayErrors.test_success_preserves_states_and_no_automatic_retry) ... ok
+test_transport_failure_stays_unavailable (test_inject_gateway_errors.GatewayErrors.test_transport_failure_stays_unavailable) ... ok
+
+----------------------------------------------------------------------
+Ran 6 tests in 6.310s
+
+OK

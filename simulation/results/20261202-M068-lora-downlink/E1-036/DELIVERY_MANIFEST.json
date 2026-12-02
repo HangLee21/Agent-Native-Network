@@ -1,0 +1,43 @@
+{
+  "status": "passed",
+  "image": "D:\\Multi-Agent Network\\simulation\\outputs\\E1-036\\20261202-06\\images\\mid_edge.bin",
+  "sha256": "5f0e09559311c4b709525ca01ef5763cb34b34da2a74c58a30ec2a428afca97e",
+  "size_bytes": 980240,
+  "build_id": "mid-lora-ref-v1-12bffa9f72c34af249eb605efbbdc6025162e7d8aeeec062bfa13868c51aa04d",
+  "actual_build_dir": "D:/Multi-Agent Network/simulation/outputs/E1-036/20261202-06/idf-build",
+  "build_log": "D:\\Multi-Agent Network\\simulation\\outputs\\E1-036\\20261202-06\\build.log",
+  "build_manifest": "D:\\Multi-Agent Network\\simulation\\outputs\\E1-036\\20261202-06\\RUN_MANIFEST.json",
+  "app_partition_size_bytes": 4128768,
+  "app_partition_free_bytes": 3148528,
+  "start_manifest_changes": {
+    "firmware\\flight_link\\tests\\test_lora_app_bridge.py": {
+      "at_build_start": "aeb48743c2a9deda6860df7aeb55a0dedfda05a736794a2486c199c09344cd02",
+      "current": "c053310609b0408f28c0d53b826cfca7d9c3fe4fbacb99dabbaa7f5bd2cfa2b5"
+    }
+  },
+  "change_explanation": "Only host test script changed during build; it is not compiled into the target. The build-start manifest is preserved. Host test inputs below reflect the final executed test.",
+  "host_test_inputs_sha256": {
+    "firmware/flight_link/tests/test_lora_app_bridge.py": "c053310609b0408f28c0d53b826cfca7d9c3fe4fbacb99dabbaa7f5bd2cfa2b5",
+    "firmware/flight_link/tests/test_lora_route_boundaries.c": "328b2877fc70741eb87acf326e2866fe416dab77892404e8bfd60fa465471b2e",
+    "firmware/flight_link/mid_baseline/field_agent/idf/main/app_main.c": "5e800dd06e8aedc9ba9dada5537e5fd7677db9a66bae4131e46834d72c14b9e8",
+    "firmware/flight_link/mid_baseline/field_agent/idf/main/field_runtime.inc": "628334e984a7d5803dfb5fd13f50c04ecf3b498de749ade59894592cf224b73a",
+    "firmware/flight_link/mid_baseline/field_agent/source_route.c": "f55025ace5e23e772d96f4b5cea9db530acc1980ffc5880c12b2374c7ec4bb4e",
+    "firmware/flight_link/mid_baseline/mid.c": "9c0375d004afaa4db43651a326c435a19a439b9630292d40998ef766d5cb2f9f"
+  },
+  "host_results": {
+    "app_bridge": {
+      "command": "python firmware/flight_link/tests/test_lora_app_bridge.py --out simulation/outputs/E1-036/20261202-06",
+      "log_sha256": "510a335f95cd2fdadc6aafe478d2cc7417bedd414733d5c5dca3f7308c86c83c",
+      "result": "passed"
+    },
+    "route_boundary": {
+      "log_sha256": "14f00be2375fb596273dbb7012a6e9f747c81e54ca45e5bf9db1821ead5bb225",
+      "result": "passed"
+    },
+    "worker_port_and_legacy": "../20261202-04/host_checks.json"
+  },
+  "flash_nodes_usage": "Supply image path explicitly; default auto-discovery searches root BUILD-*/images/mid_edge.bin and does not discover this output. No flashing authorized or performed.",
+  "limitations": [
+    "software host and target build only; no real RF, endpoint receipt or hardware flashing verified"
+  ]
+}
