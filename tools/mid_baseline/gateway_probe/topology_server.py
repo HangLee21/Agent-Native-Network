@@ -126,6 +126,7 @@ class Topology:
         self.node_numbers = {}     # observer mac -> number learned from header byte 35
         self.frames = 0
         self.resets = 0        # recvfrom OSErrors recovered from
+        self.pull_acks = 0      # PULL_ACK from the gateway: proves it saw our PULL_DATA
         self.worker_state = 'starting'
         self.worker_error = None
         self.last_worker_error = None
@@ -491,6 +492,7 @@ class Topology:
                     "last_worker_error": self.last_worker_error,
                     "last_ack_error": self.last_ack_error,
                     "worker_restarts": self.worker_restarts,
+                    "pull_acks": self.pull_acks,
                     "ack_errors": self.ack_errors,
                 },
                 "reports": rows,
@@ -555,6 +557,11 @@ def udp_loop(topology, port, stop, *, socket_factory=None):
                 if len(data) < 4:
                     continue
                 version, token, mtype = data[0], data[1:3], data[3]
+                if mtype == 4:
+                    with topology.lock:
+                        topology.pull_acks += 1
+                    topology.note_addr(addr)
+                    continue
                 if mtype not in (0, 2):
                     continue
                 topology.note_addr(addr)
@@ -655,7 +662,7 @@ def send_command(topology, target, target_boot, report_seq, operation, value=0,
         frame = build_command(target, target_boot, report_seq, operation, value, ttl_ms, cmd_id)
     txpk = {
         "imme": True, "freq": freq_hz / 1e6, "powe": 14, "modu": "LORA",
-        "datr": datr, "codr": "4/5", "size": len(frame), "ipol": False,
+        "datr": datr, "codr": "4/5", "size": len(frame), "ipol": False, "rfch": 0, "tmst": int(time.time() * 1e6) & 0xFFFFFFFF,
         "data": base64.b64encode(frame).decode("ascii"),
     }
     body = json.dumps({"txpk": txpk}, separators=(",", ":")).encode("ascii")
