@@ -126,6 +126,11 @@
       "file": "E1-036/portable-tests/host_checks.json",
       "source": "simulation/outputs/E1-036/20261202-07/host_checks.json",
       "sha256": "3832c0188a8e5c70508ef1a7795a6b2f8bab10f04b9c2f29f5b57b98958c5597"
+    },
+    {
+      "file": "C-052/final-token-tests.log",
+      "source": "simulation/outputs/C-052/20261202-04-token-review/unittest.log",
+      "sha256": "aeffd2f57989b6d9b96e5cddcae783a2f4f5b84bcb70c8669151a2d143a0033d"
     }
   ],
   "limits": [

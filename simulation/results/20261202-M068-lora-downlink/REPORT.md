@@ -32,3 +32,5 @@ Git 交付包含原工作区已有的 Studio 模块 inject.py、packets.py 以�
 
 M 从当前 Git 基线与本轮暂存文件重建临时 Python 环境，Studio --help 正常，既有 LRC3 六项、Studio 错误回传七项、下行 UDP/HTTP 五项均通过。测试仅绑定临时回环端口。
 同样从 Git 基线和暂存的固件文件重建隔离目录，四组便携主机测试全部通过，未依赖原工作区的未跟踪测试或历史 simulation/outputs。
+
+[C-052 独立审查](../../../coordination/reviews/C-052.md)已核对最终接收器哈希、token 回归及固件镜像。M 已在同一接收器版本完成上文的被动握手。超过 120 s 的极迟 ACK 或跨进程重启的 token 归属仍有不确定性，节点 LRA3 和目的端收件另行核对。

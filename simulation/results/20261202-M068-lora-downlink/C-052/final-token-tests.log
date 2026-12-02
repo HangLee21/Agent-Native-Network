@@ -1,0 +1,10 @@
+gateway changed b827ebfffe32e2c1 -> 0101010101010101
+test_collision_rejected_timeout_rebuild_and_expiry (test_lora_downlink_e2046.TokenQuarantine.test_collision_rejected_timeout_rebuild_and_expiry) ... ok
+test_gateway_change_retires_token (test_lora_downlink_e2046.TokenQuarantine.test_gateway_change_retires_token) ... ok
+test_limits_concurrency_and_send_error (test_lora_downlink_e2046.TokenQuarantine.test_limits_concurrency_and_send_error) ... ok
+test_process_restart_window_keeps_raw_ack (test_lora_downlink_e2046.TokenQuarantine.test_process_restart_window_keeps_raw_ack) ... ok
+
+----------------------------------------------------------------------
+Ran 4 tests in 0.004s
+
+OK
