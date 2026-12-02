@@ -662,7 +662,7 @@ def send_command(topology, target, target_boot, report_seq, operation, value=0,
         frame = build_command(target, target_boot, report_seq, operation, value, ttl_ms, cmd_id)
     txpk = {
         "imme": True, "freq": freq_hz / 1e6, "powe": 14, "modu": "LORA",
-        "datr": datr, "codr": "4/5", "size": len(frame), "ipol": False, "rfch": 0, "tmst": int(time.time() * 1e6) & 0xFFFFFFFF,
+        "datr": datr, "codr": "4/5", "size": len(frame), "ipol": False, "rfch": 0, "ncrc": False,
         "data": base64.b64encode(frame).decode("ascii"),
     }
     body = json.dumps({"txpk": txpk}, separators=(",", ":")).encode("ascii")
