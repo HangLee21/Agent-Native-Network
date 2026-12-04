@@ -382,3 +382,60 @@ curl.exe -s -X POST http://127.0.0.1:8794/api/v1/inject `
 - 模拟：`simulation/mobility/`（三个移动场景 + 指定链路播放器 `play.py`）
 - 前端演示页：`frontend/mobility.html`（**仅本地，未进入生产构建**）
 - 业务记录：`/api/v1/records` 入库、逐跳还原、本地注入落库
+
+---
+
+## 14. 旧网关 RHF2S008 的射频配置（从存档 global_conf 复原）
+
+来源：`simulation/results/20261113-H019-gateway-inventory/global_conf_cn470_ch00_07.json`
+与 `simulation/results/20261113-H019-gateway-eora-link/local_conf_active.json`
+
+```
+网关：RHF2S008（RisingHF 8 信道室外 LoRaWAN 网关，SX1301 + 2×SX1255）
+EUI ：b827ebFFFE32e2c1（树莓派 CM，由 MAC b8:27:eb:32:e2:c1 生成）
+服务器：192.168.137.10  端口 上行 1680 / 下行 1680
+转发策略：forward_crc_valid=true, forward_crc_error=true, forward_crc_disabled=true
+        （连 CRC 错帧和非 LoRaWAN 帧都转发 —— 这是我们的 LRN1 能被收到的原因）
+```
+
+### 上行（8 个解调信道）
+
+| 信道 | 射频 | IF 偏移 | 实际频率 |
+|---|---|---|---|
+| chan_multiSF_4 | radio_0 (470.6) | −300 kHz | **470.3 MHz** |
+| chan_multiSF_5 | radio_0 | −100 kHz | **470.5 MHz** ← 我们用这个 |
+| chan_multiSF_6 | radio_0 | +100 kHz | **470.7 MHz** |
+| chan_multiSF_7 | radio_0 | +300 kHz | **470.9 MHz** |
+| chan_multiSF_0 | radio_1 (471.4) | −300 kHz | **471.1 MHz** |
+| chan_multiSF_1 | radio_1 | −100 kHz | **471.3 MHz** |
+| chan_multiSF_2 | radio_1 | +100 kHz | **471.5 MHz** |
+| chan_multiSF_3 | radio_1 | +300 kHz | **471.7 MHz** |
+
+`chan_Lora_std`（250 kHz）与 `chan_FSK` 均为 `enable:false`。
+
+### 下行（发送）
+
+```json
+"radio_0": { "freq": 470600000, "tx_enable": true,
+             "tx_freq_min": 470000000, "tx_freq_max": 510000000 }
+"radio_1": { "freq": 471400000, "tx_enable": false }
+```
+
+- **只有 radio_0 具备发射能力**，可用频率 470–510 MHz
+- SX1301 是**一条串行 TX 链**：同一时刻只能发一个下行，半双工
+- 具体频点在每个 `txpk.freq` 里指定，只要落在 470–510 内即可，
+  因此 **470.5 MHz 完全可发**
+- 发射功率由 `tx_lut_0..15` 查表，最高 +25 dBm
+
+### 与新网关的对比
+
+| | RHF2S008（旧） | E870-L470LG11-S（新） |
+|---|---|---|
+| 上行信道 | 470.3 / 470.5 / 470.7 / 470.9 / 471.1 / 471.3 / 471.5 / 471.7 | 中心 470.6 / 471.4，同构 |
+| 下行 | radio_0 单链，470–510，**明确 tx_enable=true** | **实测零发射、不回 PULL_ACK** |
+| 帧宽容度 | CRC 错帧、非 LoRaWAN 帧都转发 | LoRaWAN 校验更严 |
+| 服务器端口 | 上行 1680 / 下行 1680 | 单一端口 1680 |
+
+**两个网关的信道布局一致**，所以 470.5 MHz 在两边都合法。
+旧网关明确具备下行能力，新网关至今未发出过任何下行 ——
+如果 RHF2S008 仍在手上，它应当是验证 LRC3 下行的首选设备。
