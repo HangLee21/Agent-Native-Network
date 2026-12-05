@@ -1,0 +1,8 @@
+{
+  "udp_port": 1680,
+  "http_port": 8780,
+  "interval_s": 10,
+  "server_url": "",
+  "site_id": "lab_01",
+  "state_dir": ""
+}
