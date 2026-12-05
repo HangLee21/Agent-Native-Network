@@ -1,0 +1,7 @@
+{
+  "schema": "baseline.frontend.import.v1",
+  "source_repository": "haimol/ControlSystem",
+  "source_branch": "lh",
+  "source_commit": "a3569345e288065c44157a4c335451162f027d1d",
+  "note": "Standalone Studio source plus M-077 uncommitted candidate changes; see coordination task evidence."
+}
