@@ -8,6 +8,8 @@ import sys
 
 SOURCE = Path(__file__).resolve().parent
 FILES = ('run.py', 'receive_only.py', 'topology_server.py', 'settings.example.json',
+         'remote_worker.py', 'remote_execution.py', 'node_monitor.py', 'tailnet_client.py', 'downlink_receiver.py',
+         'control-settings.example.json', 'REMOTE_CONTROL.md',
          'tools/mobile_gateway/__init__.py', 'tools/mobile_gateway/upload.py',
          'tools/mobile_gateway/topology_upload.py', 'README.md')
 
@@ -37,6 +39,10 @@ def main():
     settings = json.loads((target/'settings.example.json').read_text(encoding='utf-8'))
     settings['state_dir'] = str(state)
     (target/'settings.json').write_text(json.dumps(settings, indent=2)+'\n', encoding='utf-8')
+    control = json.loads((target/'control-settings.example.json').read_text(encoding='utf-8'))
+    control['state_dir'] = str(state)
+    control['credentials_file'] = str(Path.home()/'.config/pi-gateway/control-credentials.json')
+    (target/'control-settings.json').write_text(json.dumps(control, indent=2)+'\n', encoding='utf-8')
     units = target/'systemd'
     units.mkdir()
     for component in ('receiver', 'uploader'):
@@ -46,6 +52,12 @@ def main():
                    'Restart=on-failure\nRestartSec=5\nNoNewPrivileges=true\n\n'
                    '[Install]\nWantedBy=default.target\n')
         (units/('pi-gateway-'+component+'.service')).write_text(content, encoding='utf-8')
+    cmd = ' '.join(unit_quote(x) for x in (sys.executable, '-u', target/'remote_worker.py', '--config', target/'control-settings.json'))
+    content = ('[Unit]\nDescription=Pi gateway remote control\nAfter=network.target\n\n'
+               '[Service]\nType=simple\nWorkingDirectory='+unit_quote(target)+'\nExecStart='+cmd+'\n'
+               'Restart=on-failure\nRestartSec=5\nNoNewPrivileges=true\n\n'
+               '[Install]\nWantedBy=default.target\n')
+    (units/'pi-gateway-control.service').write_text(content, encoding='utf-8')
     print('Created installation and unit templates. Edit settings.json; no service has been started.')
 
 

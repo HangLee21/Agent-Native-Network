@@ -1,0 +1,9 @@
+{
+  "server_url": "",
+  "state_dir": "",
+  "credentials_file": "",
+  "topology_http_port": 8780,
+  "capabilities": [],
+  "tailscale": {"mapping": "", "manual_contract_verified": false},
+  "lora": {"enabled": false, "http_port": 8780, "tx_config": {}}
+}
