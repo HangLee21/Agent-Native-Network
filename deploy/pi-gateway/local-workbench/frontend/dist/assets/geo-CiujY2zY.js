@@ -1,0 +1,1 @@
+function e(e,t){let n=(t.lat-e.lat)*Math.PI/180,r=(t.lon-e.lon)*Math.PI/180,i=Math.sin(n/2)**2+Math.cos(e.lat*Math.PI/180)*Math.cos(t.lat*Math.PI/180)*Math.sin(r/2)**2;return 12742017.6*Math.atan2(Math.sqrt(i),Math.sqrt(1-i))}function t(t){let n=0;for(let r=1;r<t.length;r++)n+=e(t[r-1],t[r]);return n}export{t as n,e as t};

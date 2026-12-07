@@ -1,0 +1,1 @@
+import{G as e,j as t}from"./i18n-DF_o6IQh.js";import{d as n}from"./format-BkEr9CU9.js";var r=t({__name:`DroneScope`,props:{sn:{}},setup(t){return n(t.sn),(t,n)=>e(t.$slots,`default`)}});export{r as t};

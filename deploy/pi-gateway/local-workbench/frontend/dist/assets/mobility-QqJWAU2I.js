@@ -1,0 +1,1 @@
+import{a as e,p as t,t as n}from"./i18n-DF_o6IQh.js";import{t as r}from"./MobilityDemo-BlSvv5az.js";e().then(()=>{n(),t(r).mount(`#app`)});

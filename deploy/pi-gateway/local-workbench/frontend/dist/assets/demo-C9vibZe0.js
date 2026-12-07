@@ -1,0 +1,1 @@
+import"./i18n-DF_o6IQh.js";import{t as e}from"./mountStudio-DL03Nq8W.js";e(`mock`);

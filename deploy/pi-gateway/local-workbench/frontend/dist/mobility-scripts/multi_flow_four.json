@@ -1,0 +1,14 @@
+{
+  "name": "四节点双向多流（预期场景）",
+  "tick_ms": 5000,
+  "nodes": [
+    {"id":"A","mac":"02:00:00:00:00:01"},
+    {"id":"B","mac":"02:00:00:00:00:02"},
+    {"id":"C","mac":"02:00:00:00:00:03"},
+    {"id":"D","mac":"02:00:00:00:00:04"}
+  ],
+  "timeline": [
+    {"at_s":0,"links":[["A","B",true],["C","D",true],["A","C",false],["B","C",false]],"traffic":[{"from":"A","to":"B"},{"from":"C","to":"D"}]},
+    {"at_s":20,"links":[["A","B",false],["C","D",true],["A","C",true],["B","C",true]],"traffic":[{"from":"A","to":"B"},{"from":"C","to":"D"}]}
+  ]
+}

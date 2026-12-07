@@ -1,0 +1,1 @@
+import{ot as e}from"./i18n-DF_o6IQh.js";import{n as t}from"./pinia-BiwimspM.js";var n=t(`toast`,()=>{let t=e([]),n=0;function r(e,r,a=4e3,o){let s=++n;t.value.push(o?{id:s,kind:e,text:r,action:o}:{id:s,kind:e,text:r}),window.setTimeout(()=>i(s),a)}function i(e){t.value=t.value.filter(t=>t.id!==e)}return{items:t,push:r,dismiss:i}});export{n as t};

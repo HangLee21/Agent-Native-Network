@@ -1,0 +1,1 @@
+var e={使用说明目录:`Guide contents`,"× 关闭说明（回到操作）":`× Close guide (back to controls)`,"← 回到实时监控":`← Back to Monitor`};export{e as default};

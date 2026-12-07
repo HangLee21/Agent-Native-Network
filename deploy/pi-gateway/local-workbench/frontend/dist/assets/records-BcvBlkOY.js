@@ -1,0 +1,1 @@
+function e(e){let t=[];for(let n of e.split(`,`).map(e=>e.trim()).filter(Boolean)){let e=n.startsWith(`dog:`)?{kind:`dog`,id:n.slice(4)}:{kind:`drone`,id:n};e.id&&!t.some(t=>t.kind===e.kind&&t.id===e.id)&&t.push(e)}return t}function t(e){return e.map(e=>e.kind===`dog`?`dog:${e.id}`:e.id).join(`,`)}function n(e){return{path:`/history/together`,query:{ids:t(e)}}}export{n,e as t};
