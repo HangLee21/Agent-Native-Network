@@ -1,0 +1,1 @@
+var e=`/assets/embonet-mark-color-jEEY46G_.svg`;export{e as t};

@@ -1,0 +1,1 @@
+import"./i18n-DYPrO9ml.js";import{t as e}from"./mountStudio-CaLjNQKi.js";e(`real`);

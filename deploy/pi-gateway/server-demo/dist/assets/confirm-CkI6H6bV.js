@@ -1,0 +1,1 @@
+import{n as e}from"./rolldown-runtime-XKyaHtl9.js";import{at as t,p as n}from"./i18n-DYPrO9ml.js";var r=e({useConfirmStore:()=>i}),i=n(`confirm`,()=>{let e=t(null),n=null;function r(t){return n?.(!1),e.value=t,new Promise(e=>n=e)}function i(t){n?.(t),n=null,e.value=null}return{current:e,ask:r,answer:i}});export{i as n,r as t};
