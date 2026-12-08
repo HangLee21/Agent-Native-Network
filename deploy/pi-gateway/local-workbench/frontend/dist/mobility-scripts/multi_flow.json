@@ -2,11 +2,11 @@
   "name": "④ 多条链路：两条并发流 + 单向链路 + 链路抖动",
   "tick_ms": 1000,
   "nodes": [
-    {"id": "A", "mac": "02:00:00:00:a5:cc", "number": 1, "role": "node"},
-    {"id": "B", "mac": "02:00:00:00:a5:20", "number": 2, "role": "dog"},
-    {"id": "C", "mac": "02:00:00:00:a4:e0", "number": 3, "role": "relay"},
-    {"id": "D", "mac": "02:00:00:00:a4:f8", "number": 4, "role": "relay"},
-    {"id": "E", "mac": "02:00:00:00:a5:44", "number": 5, "role": "node"}
+    {"id": "A", "mac": "02:00:00:00:00:01", "number": 1, "role": "node"},
+    {"id": "B", "mac": "02:00:00:00:00:02", "number": 2, "role": "dog"},
+    {"id": "C", "mac": "02:00:00:00:00:03", "number": 3, "role": "relay"},
+    {"id": "D", "mac": "02:00:00:00:00:04", "number": 4, "role": "relay"},
+    {"id": "E", "mac": "02:00:00:00:00:05", "number": 5, "role": "node"}
   ],
   "timeline": [
     {"at_s": 0,

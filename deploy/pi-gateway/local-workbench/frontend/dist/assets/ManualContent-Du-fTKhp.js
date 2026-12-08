@@ -75,7 +75,7 @@ import{n as e}from"./rolldown-runtime-XKyaHtl9.js";import{B as t,D as n,H as r,I
 
 <h3 id="m-drone-link">3.2 遥控器接入平台</h3>
 <p>前提：遥控器能上网。飞机可以不开机；开机的话<b>必须卸桨</b>。</p>
-<div class="callout info"><b>接入页地址</b>（在 Pilot 2 里输入）：http://47.93.112.183:8081/pilot/index.html（外场服务器）。端口是 8081，不是 8080；后面的 /pilot/index.html 不能少。<br><b>平台访问码</b>：向平台负责人要。共 32 位，只有数字 0–9 和小写字母 a–f。</div>
+<div class="callout info"><b>接入页地址</b>（在 Pilot 2 里输入）：http://example.invalid:8081/pilot/index.html（外场服务器）。端口是 8081，不是 8080；后面的 /pilot/index.html 不能少。<br><b>平台访问码</b>：向平台负责人要。共 32 位，只有数字 0–9 和小写字母 a–f。</div>
 <p><b>接入步骤</b> <span class="code">3-P1</span></p>
 <ol>
 <li>遥控器连上能上网的 Wi-Fi 或热点。</li>
@@ -370,7 +370,7 @@ import{n as e}from"./rolldown-runtime-XKyaHtl9.js";import{B as t,D as n,H as r,I
 
 <h3 id="m-drone-link">3.2 Connecting the RC to the platform</h3>
 <p>Before you start: the remote controller has internet access. The aircraft can stay off; if it is on, <b>the propellers must be removed</b>.</p>
-<div class="callout info"><b>Access page address</b> (enter it in Pilot 2): http://47.93.112.183:8081/pilot/index.html (field server). The port is 8081, not 8080, and the /pilot/index.html part is required.<br><b>Platform access code</b>: ask the platform lead. It has 32 characters: only the digits 0–9 and the lowercase letters a–f.</div>
+<div class="callout info"><b>Access page address</b> (enter it in Pilot 2): http://example.invalid:8081/pilot/index.html (field server). The port is 8081, not 8080, and the /pilot/index.html part is required.<br><b>Platform access code</b>: ask the platform lead. It has 32 characters: only the digits 0–9 and the lowercase letters a–f.</div>
 <p><b>Steps</b> <span class="code">3-P1</span></p>
 <ol>
 <li>Connect the remote controller to a Wi-Fi network or hotspot with internet access.</li>

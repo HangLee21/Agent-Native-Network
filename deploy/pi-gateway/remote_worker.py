@@ -10,12 +10,16 @@ import sqlite3
 import stat
 import sys
 import time
+import threading
 import uuid
 from urllib.parse import urlsplit
 
 from remote_execution import Adapters, ExecutionStore, validate
 from node_monitor import NodeMonitor
 from packet_event_evidence import board_receipt
+from scenario_journal import ScenarioJournal
+from two_source_once import execute as execute_dual, commands as dual_commands
+from dual_cloud import DualCloud
 
 IDENT = re.compile(r'^[A-Za-z0-9_-]{1,96}$')
 BASE = '/api/v1/network/control'
@@ -117,8 +121,16 @@ class Cloud:
 
 
 class Worker:
-    def __init__(self, state_dir, identity, modes, cloud, adapters, monitor):
+    def __init__(self, state_dir, identity, modes, cloud, adapters, monitor, run_channel=None, stage_channel=None, stage_client=None):
         self.identity, self.modes, self.cloud, self.adapters, self.monitor = identity, modes, cloud, adapters, monitor
+        self.run_channel=run_channel
+        if (stage_channel is None) != (stage_client is None): raise ValueError('stage channel and client required together')
+        if stage_channel is not None and getattr(stage_channel, 'simulation_only', False) is not True:
+            raise ValueError('stage integration is simulation only')
+        self.stage_channel, self.stage_client, self.state_dir = stage_channel, stage_client, Path(state_dir)
+        self.stage_thread, self.stage_stop, self.stage_identity = None, None, None
+        self.scenarios=ScenarioJournal(Path(state_dir)/'remote-scenarios.sqlite')
+        self.scenarios.recover_interrupted()
         self.observe_timing = {}
         self.db = sqlite3.connect(str(state_dir/'remote-claims.sqlite'), isolation_level=None, timeout=5)
         self.db.execute('PRAGMA synchronous=FULL')
@@ -143,16 +155,96 @@ class Worker:
             self.db.execute("UPDATE work SET stage='report',report=? WHERE request_id=? AND stage='observe'",(json.dumps(report),rid))
 
     def close(self):
-        self.executions.close();self.db.close()
+        if self.stage_thread and self.stage_thread.is_alive():
+            self.stage_stop.set()
+            self.stage_thread.join()
+        self.scenarios.close();self.executions.close();self.db.close()
 
     def report(self, claim, state, detail, source=None, receipt=None):
         return {'site_id': self.identity['site_id'], 'gateway_id': self.identity['gateway_id'],
                 'claim_id': claim, 'state': state, 'detail': detail[:512], 'source': source, 'receipt': receipt}
 
+    def start_stage(self, run, claim_id):
+        from safe_stage import execute as execute_stage, unpack_run
+        if getattr(self.stage_client, 'simulation_only', False) is not True:
+            raise ValueError('simulation stage requires fake controller')
+        body = unpack_run(run, self.identity)
+        if not isinstance(claim_id, str) or not re.fullmatch(r'[0-9a-f]{64}', claim_id): raise ValueError('invalid stage claim')
+        from stage_plan import compile_plan
+        compile_plan(body['plan'], self.stage_client.nodes)
+        rid = run['run_id']
+        reservation = self.scenarios.reserve_claim(rid, claim_id, run)
+        if not reservation['created']: return
+        self.stage_stop = threading.Event(); self.stage_identity = (rid, claim_id)
+        def run_stage():
+            journal = ScenarioJournal(self.state_dir/'remote-scenarios.sqlite')
+            store = ExecutionStore(self.state_dir/'remote-executions.sqlite')
+            try:
+                def checkpoint(seq):
+                    while not self.stage_stop.wait(.02):
+                        if journal.acknowledged(rid, seq): return True
+                    return False
+                def reserve(packet_id, phase):
+                    return self.stage_channel.reserve(self.identity, rid, claim_id, run, packet_id, phase)
+                execute_stage(rid, body, self.stage_client, journal, store, self.stage_stop,
+                              checkpoint=checkpoint if hasattr(self.stage_channel, 'reserve') else None,
+                              reserve_remote=reserve if hasattr(self.stage_channel, 'reserve') else None)
+            except Exception:
+                journal.recover_interrupted()
+            finally:
+                store.close(); journal.close()
+        self.stage_thread = threading.Thread(target=run_stage, name='simulated-stage-run', daemon=True)
+        self.stage_thread.start()
+
     def step(self):
         item = self.db.execute("SELECT request_id,claim_id,command,stage,result,report,due,observe_deadline,observe_attempts FROM work WHERE stage != 'done' ORDER BY rowid LIMIT 1").fetchone()
         if not item:
             modes = self.adapters.available(self.modes)
+            if self.stage_thread and self.stage_thread.is_alive():
+                try:
+                    if self.stage_channel.stop_requested(self.identity, *self.stage_identity): self.stage_stop.set()
+                except Exception:
+                    self.stage_stop.set()
+                    raise
+            unknown=self.scenarios.unknown_claim()
+            if unknown:
+                rid,claim,plan=unknown
+                channel = self.stage_channel if plan.get('kind') == 'safe_stage_v1' else self.run_channel
+                if channel is None:return
+                response=channel.resolution(self.identity,rid,claim,plan)
+                if not isinstance(response,dict) or response.get('run_id')!=rid or type(response.get('resolved')) is not bool:
+                    raise ValueError('invalid resolution response')
+                if response['resolved']:
+                    if plan.get('kind') != 'safe_stage_v1':
+                        self.executions.retire_batch([cmd for _,cmd in dual_commands(plan,self.identity)],rid)
+                    self.scenarios.apply_resolution(rid,claim,plan,response)
+                    return
+            delivery=self.scenarios.next_delivery()
+            if delivery:
+                snapshot,event=delivery
+                plan = self.scenarios.plan_for(snapshot['request_id'])
+                channel = self.stage_channel if plan and plan.get('kind') == 'safe_stage_v1' else self.run_channel
+                if channel is None:return
+                claim=self.scenarios.claim_for(snapshot['request_id'])
+                if claim is None:raise ValueError('scenario claim unavailable')
+                public=channel.event(self.identity,snapshot,event,claim,self.scenarios.next_public_cursor(snapshot['request_id']))
+                if type(public) is not bool:raise ValueError('invalid channel event result')
+                self.scenarios.acknowledge(snapshot['request_id'],event['seq'],public=public)
+                return
+            if self.scenarios.blocked():return
+            if self.stage_channel is not None and (not self.stage_thread or not self.stage_thread.is_alive()):
+                offered = self.stage_channel.poll(self.identity, modes, self.monitor.current(modes))
+                if offered is not None:
+                    if not isinstance(offered,dict) or set(offered)!={'run','claim_id'}: raise ValueError('invalid stage claim')
+                    self.start_stage(offered['run'], offered['claim_id'])
+                    return
+            if self.run_channel is not None:
+                offered=self.run_channel.poll(self.identity,modes,self.monitor.current(modes))
+                if offered is not None:
+                    if 'tailscale' not in modes or not isinstance(offered,dict) or set(offered)!={'run','claim_id'}:
+                        raise ValueError('invalid dual claim')
+                    execute_dual(offered['run'],offered['claim_id'],self.identity,self.scenarios,self.adapters,self.monitor,self.executions)
+                    return
             response = self.cloud.post('/gateways/'+self.identity['gateway_id']+'/poll?wait_ms=20000',
                                        {'site_id': self.identity['site_id'], 'capabilities': modes,
                                         'nodes': self.monitor.current(modes)}, timeout=28)
@@ -170,10 +262,15 @@ class Worker:
         rid, claim, raw, stage, result_json, report_json, due, observe_deadline, observe_attempts = item
         command = json.loads(raw)
         if stage == 'execute':
+            if self.scenarios.blocked() or self.scenarios.next_delivery() is not None:
+                report=self.report(claim,'unknown','scenario_unresolved_before_dispatch')
+                self.db.execute('UPDATE work SET stage=?,report=? WHERE request_id=?',('report',json.dumps(report),rid))
+                return
             def checked_adapter(cmd):
                 modes = self.adapters.available(self.modes)
                 return self.adapters.execute(cmd, pre_dispatch=lambda: self.monitor.can_execute(cmd, modes))
-            result = self.executions.execute(command, checked_adapter)
+            try:result = self.executions.execute(command, checked_adapter)
+            except ValueError:result={'status':'rejected','reason':'request_identity_conflict'}
             state = {'source_accepted': 'submitted', 'submitted': 'submitted', 'rejected': 'failed', 'unknown': 'unknown'}[result['status']]
             detail = result.get('reason') or result['status']
             source = None
@@ -272,7 +369,10 @@ def main():
         identity = demo_identity(config, state) if demo else credentials(Path(config['credentials_file']))
         cloud = Cloud(config['server_url'], identity['gateway_token'], allow_demo_http=demo)
         monitor = NodeMonitor(config);monitor.start()
-        worker = Worker(state, identity, modes, cloud, Adapters(config), monitor)
+        dual_enabled=config.get('two_source_once_enabled',False)
+        if type(dual_enabled) is not bool:raise ValueError('invalid dual run setting')
+        worker = Worker(state, identity, modes, cloud, Adapters(config), monitor,
+                        run_channel=DualCloud(cloud) if dual_enabled else None)
     except (OSError, ValueError, KeyError, TypeError, sqlite3.Error, ImportError) as exc:
         print('remote control unavailable: '+type(exc).__name__, file=sys.stderr);return 2
     try:

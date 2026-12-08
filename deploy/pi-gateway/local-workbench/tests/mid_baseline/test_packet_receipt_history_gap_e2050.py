@@ -8,8 +8,8 @@ from tools.mobile_gateway.inject import SerialInjector
 from tools.mobile_gateway.packet_receipts import PacketReceiptCollector
 from tools.mobile_gateway.packets import PacketStore
 
-SRC='02:00:00:00:a4:e0'
-DST='02:00:00:00:a5:cc'
+SRC='02:00:00:00:00:03'
+DST='02:00:00:00:00:01'
 PAYLOAD='74657374'
 
 class Tests(unittest.TestCase):
@@ -17,16 +17,16 @@ class Tests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as temp:
             store=PacketStore(Path(temp)/'packets.sqlite3')
             try:
-                receipt={'origin':SRC,'dst':DST,'origin_boot':1171078967,'seq':12228,
-                         'payload_hex':PAYLOAD,'kind':'destination_received','cursor':12524}
+                receipt={'origin':SRC,'dst':DST,'origin_boot':101,'seq':42,
+                         'payload_hex':PAYLOAD,'kind':'destination_received','cursor':128}
                 store.add(receipt,SRC,observed_at=1)
-                receipt['seq']=12227;store.add(receipt,DST,observed_at=9999999999999)
-                injection={'origin':SRC,'dst':DST,'origin_boot':1171078967,'packet_seq':12228,
+                receipt['seq']=41;store.add(receipt,DST,observed_at=9999999999999)
+                injection={'origin':SRC,'dst':DST,'origin_boot':101,'packet_seq':42,
                            'payload_sha256':hashlib.sha256(bytes.fromhex(PAYLOAD)).hexdigest()}
                 self.assertIsNone(store.injection_receipt(injection))
-                receipt['seq']=12228;store.add(receipt,DST,observed_at=2)
+                receipt['seq']=42;store.add(receipt,DST,observed_at=2)
                 found=store.injection_receipt(injection)
-                self.assertEqual((found['seq'],found['observer_node'],found['observed_at']),(12228,DST,2))
+                self.assertEqual((found['seq'],found['observer_node'],found['observed_at']),(42,DST,2))
                 self.assertIsNone(store.injection_receipt(dict(injection,payload_sha256='0'*64)))
             finally: store.close()
 
@@ -36,21 +36,21 @@ class Tests(unittest.TestCase):
             class Board:
                 def call(self,mac,cmd,args,request_id,**kwargs):
                     calls.append(cmd)
-                    if cmd=='info': return {'boot_id':1253834419}
+                    if cmd=='info': return {'boot_id':202}
                     if cmd!='cached_find': raise AssertionError(cmd)
                     if slow: time.sleep(.15)
-                    row={'at_ms':14760570,'cursor':12524,'dst':DST,'kind':'destination_received',
-                         'origin':SRC,'origin_boot':1171078967,'payload_hex':PAYLOAD,'segment':1,'seq':12228}
+                    row={'at_ms':1000,'cursor':128,'dst':DST,'kind':'destination_received',
+                         'origin':SRC,'origin_boot':101,'payload_hex':PAYLOAD,'segment':1,'seq':42}
                     if mismatch: row['seq']-=1
                     rows=[row] if matched else []
-                    return {'observer':DST,'boot_id':1253834419,'source':'reader_cache','age_ms':10,
+                    return {'observer':DST,'boot_id':202,'source':'reader_cache','age_ms':10,
                             'gap':True,'records':rows,'match_count':len(rows),'matches_truncated':False}
             injector=SerialInjector(root/'inject.json',tailnet_factory=lambda _:Board())
             injector.config=lambda: {'transport':'tailscale','tailnet_config':'unused'}
             store=PacketStore(root/'packets.sqlite3')
             collector=PacketReceiptCollector(injector,store,deadline_s=.1 if slow or not matched else 2,retry_s=.01)
             result={'accepted':True,'transport':'tailscale','request_id':'receipt-test-01','origin':SRC,'dst':DST,
-                    'origin_boot':1171078967,'seq':12228,'payload_sha256':hashlib.sha256(bytes.fromhex(PAYLOAD)).hexdigest(),
+                    'origin_boot':101,'seq':42,'payload_sha256':hashlib.sha256(bytes.fromhex(PAYLOAD)).hexdigest(),
                     'receipt_start':None,'receipt_strategy':'cache_or_legacy_after_send'}
             try:
                 self.assertTrue(collector.enqueue(result,PAYLOAD,request_id=result['request_id'],origin=SRC,dst=DST))

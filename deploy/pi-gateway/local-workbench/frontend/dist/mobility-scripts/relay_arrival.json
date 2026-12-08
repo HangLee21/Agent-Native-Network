@@ -2,10 +2,10 @@
   "name": "① 中继飞到位，自动打通两跳",
   "tick_ms": 1000,
   "nodes": [
-    {"id": "A", "mac": "02:00:00:00:a5:cc", "number": 1, "role": "node"},
-    {"id": "B", "mac": "02:00:00:00:a5:20", "number": 2, "role": "dog"},
-    {"id": "C", "mac": "02:00:00:00:a4:e0", "number": 3, "role": "relay"},
-    {"id": "D", "mac": "02:00:00:00:a4:f8", "number": 4, "role": "relay"}
+    {"id": "A", "mac": "02:00:00:00:00:01", "number": 1, "role": "node"},
+    {"id": "B", "mac": "02:00:00:00:00:02", "number": 2, "role": "dog"},
+    {"id": "C", "mac": "02:00:00:00:00:03", "number": 3, "role": "relay"},
+    {"id": "D", "mac": "02:00:00:00:00:04", "number": 4, "role": "relay"}
   ],
   "timeline": [
     {"at_s": 0,  "links": [["A","B",false],["A","C",false],["C","B",false]], "traffic": {"from":"A","to":"B"}},

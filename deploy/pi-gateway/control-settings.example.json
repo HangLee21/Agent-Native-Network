@@ -4,6 +4,9 @@
   "credentials_file": "",
   "topology_http_port": 8780,
   "capabilities": [],
+  "embedded_workbench_enabled": false,
+  "four_flow_enabled": false,
+  "two_source_once_enabled": false,
   "tailscale": {"mapping": "", "manual_contract_verified": false},
   "lora": {"enabled": false, "http_port": 8780, "tx_config": {}}
 }

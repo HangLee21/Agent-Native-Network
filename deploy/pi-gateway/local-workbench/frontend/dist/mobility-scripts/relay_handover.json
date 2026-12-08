@@ -2,10 +2,10 @@
   "name": "② 原中继离开，自动换到备用中继",
   "tick_ms": 1000,
   "nodes": [
-    {"id": "A", "mac": "02:00:00:00:a5:cc", "number": 1, "role": "node"},
-    {"id": "B", "mac": "02:00:00:00:a5:20", "number": 2, "role": "dog"},
-    {"id": "C", "mac": "02:00:00:00:a4:e0", "number": 3, "role": "relay"},
-    {"id": "D", "mac": "02:00:00:00:a4:f8", "number": 4, "role": "relay"}
+    {"id": "A", "mac": "02:00:00:00:00:01", "number": 1, "role": "node"},
+    {"id": "B", "mac": "02:00:00:00:00:02", "number": 2, "role": "dog"},
+    {"id": "C", "mac": "02:00:00:00:00:03", "number": 3, "role": "relay"},
+    {"id": "D", "mac": "02:00:00:00:00:04", "number": 4, "role": "relay"}
   ],
   "timeline": [
     {"at_s": 0,  "links": [["A","C",true,-58],["C","B",true,-56],["A","D",false],["D","B",false]], "traffic": {"from":"A","to":"B"}},

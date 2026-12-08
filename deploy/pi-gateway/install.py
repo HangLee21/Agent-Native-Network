@@ -8,8 +8,16 @@ import sys
 
 SOURCE = Path(__file__).resolve().parent
 FILES = ('run.py', 'receive_only.py', 'topology_server.py', 'settings.example.json',
-         'remote_worker.py', 'remote_execution.py', 'packet_event_evidence.py', 'node_monitor.py', 'tailnet_client.py', 'downlink_receiver.py',
+         'remote_worker.py', 'remote_execution.py', 'packet_event_evidence.py', 'scenario_journal.py', 'two_source_once.py', 'dual_cloud.py', 'node_monitor.py', 'tailnet_client.py', 'downlink_receiver.py',
          'control-settings.example.json', 'REMOTE_CONTROL.md',
+         'embedded_main.py', 'embedded_cloud.py', 'embedded_workbench_run.py', 'one_owner.py',
+         'stage_dispatcher.py', 'stage_reserving_injector.py', 'workbench_stage_cloud.py',
+         'unified_dispatcher.py', 'four_flow_runner.py', 'multiplex_runner.py',
+         'phase_reserving_client.py', 'local_workbench_bridge.py',
+         'render_embedded_unit.py',
+         'cloud_startup.py',
+         'cloud_lifecycle.py',
+         'bind_retry.py',
          'tools/mobile_gateway/__init__.py', 'tools/mobile_gateway/upload.py',
          'tools/mobile_gateway/topology_upload.py', 'README.md')
 
@@ -34,6 +42,9 @@ def main():
         dest = target/name
         dest.parent.mkdir(parents=True, exist_ok=True)
         shutil.copy2(SOURCE/name, dest)
+    workbench=SOURCE/'local-workbench'
+    if not workbench.is_dir():raise ValueError('bundled workbench is missing')
+    shutil.copytree(workbench,target/'local-workbench',ignore=shutil.ignore_patterns('__pycache__','*.pyc','state','state-binding.json'))
     state = target/'state'
     state.mkdir(mode=0o700)
     settings = json.loads((target/'settings.example.json').read_text(encoding='utf-8'))

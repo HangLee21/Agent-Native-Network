@@ -54,7 +54,9 @@ def main():
     env['LOCAL_WORKBENCH_DEMO_PORT']=str(settings['demo_port'])
     opener=urllib.request.build_opener(urllib.request.ProxyHandler({}))
     def ready(child, port, role):
-        deadline=time.monotonic()+10
+        # A prior non-reuse listener can leave TIME_WAIT after clean stop.
+        # The embedded Studio itself fails immediately for a live listener.
+        deadline=time.monotonic()+75
         while time.monotonic()<deadline:
             for existing in children:
                 if existing.poll() is not None:raise RuntimeError('workbench component failed before readiness')

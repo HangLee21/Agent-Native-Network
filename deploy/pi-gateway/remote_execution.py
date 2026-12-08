@@ -102,6 +102,8 @@ class ExecutionStore:
         self.db = sqlite3.connect(str(path), timeout=5, isolation_level=None)
         self.db.execute('PRAGMA synchronous=FULL')
         self.db.execute('CREATE TABLE IF NOT EXISTS remote_execution (request_id TEXT PRIMARY KEY, digest TEXT NOT NULL, status TEXT NOT NULL, result TEXT NOT NULL)')
+        if 'batch_owner' not in {r[1] for r in self.db.execute('PRAGMA table_info(remote_execution)')}:
+            self.db.execute('ALTER TABLE remote_execution ADD COLUMN batch_owner TEXT')
 
     def close(self): self.db.close()
 
@@ -110,20 +112,58 @@ class ExecutionStore:
         result = json.dumps({'status': 'unknown', 'reason': 'process_interrupted_after_reservation'})
         self.db.execute("UPDATE remote_execution SET status='unknown', result=? WHERE status='dispatching'", (result,))
 
+    def reserve_batch(self, commands, owner):
+        rows=[]
+        for command in commands:
+            raw=json.dumps(command,sort_keys=True,separators=(',',':'),ensure_ascii=True)
+            rows.append((command['request_id'],hashlib.sha256(raw.encode()).hexdigest()))
+        if len({r[0] for r in rows})!=len(rows):raise ValueError('duplicate request identity')
+        self.db.execute('BEGIN IMMEDIATE')
+        try:
+            for rid,digest in rows:
+                if self.db.execute('SELECT 1 FROM remote_execution WHERE request_id=?',(rid,)).fetchone():raise ValueError('request identity already used')
+                self.db.execute('INSERT INTO remote_execution(request_id,digest,status,result,batch_owner) VALUES (?,?,?,?,?)',
+                                (rid,digest,'dispatching',json.dumps({'status':'dispatching'}),owner))
+            self.db.execute('COMMIT')
+        except BaseException:
+            if self.db.in_transaction:self.db.execute('ROLLBACK')
+            raise
+
+    def complete_reserved(self, request_id, result):
+        if not isinstance(result,dict) or result.get('status') not in ('source_accepted','rejected','unknown'):raise ValueError('invalid reserved result')
+        cur=self.db.execute("UPDATE remote_execution SET status=?,result=? WHERE request_id=? AND status='dispatching'",(result['status'],json.dumps(result,separators=(',',':')),request_id))
+        if cur.rowcount!=1:raise ValueError('reserved request state changed')
+
+    def retire_batch(self, commands, owner):
+        self.db.execute('BEGIN IMMEDIATE')
+        try:
+            for command in commands:
+                raw=json.dumps(command,sort_keys=True,separators=(',',':'),ensure_ascii=True)
+                digest=hashlib.sha256(raw.encode()).hexdigest();rid=command['request_id']
+                row=self.db.execute('SELECT digest,batch_owner FROM remote_execution WHERE request_id=?',(rid,)).fetchone()
+                if row and (row[0]!=digest or row[1]!=owner):raise ValueError('resolution packet identity conflict')
+                if not row:self.db.execute('INSERT INTO remote_execution(request_id,digest,status,result,batch_owner) VALUES (?,?,?,?,?)',
+                    (rid,digest,'unknown',json.dumps({'status':'unknown','reason':'resolved_without_dispatch_evidence'}),owner))
+            self.db.execute('COMMIT')
+        except BaseException:
+            if self.db.in_transaction:self.db.execute('ROLLBACK')
+            raise
+
     def execute(self, command, adapter):
         raw = json.dumps(command, sort_keys=True, separators=(',', ':'), ensure_ascii=True)
         digest = hashlib.sha256(raw.encode()).hexdigest()
         rid = command['request_id']
         self.db.execute('BEGIN IMMEDIATE')
         try:
-            previous = self.db.execute('SELECT digest,result FROM remote_execution WHERE request_id=?', (rid,)).fetchone()
+            previous = self.db.execute('SELECT digest,result,batch_owner FROM remote_execution WHERE request_id=?', (rid,)).fetchone()
             if previous:
                 self.db.execute('COMMIT')
+                if previous[2] is not None:raise ValueError('request identity belongs to batch')
                 if previous[0] != digest:
                     raise ValueError('request identity reused with different content')
                 return json.loads(previous[1])
             pending = {'status': 'dispatching'}
-            self.db.execute('INSERT INTO remote_execution VALUES (?,?,?,?)', (rid, digest, 'dispatching', json.dumps(pending)))
+            self.db.execute('INSERT INTO remote_execution(request_id,digest,status,result) VALUES (?,?,?,?)', (rid, digest, 'dispatching', json.dumps(pending)))
             self.db.execute('COMMIT')
         except BaseException:
             if self.db.in_transaction: self.db.execute('ROLLBACK')
