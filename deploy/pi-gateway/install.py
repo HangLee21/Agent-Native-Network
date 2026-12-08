@@ -2,9 +2,10 @@
 """Create a fresh installation directory and systemd user-unit templates."""
 import argparse
 import json
-from pathlib import Path
+from pathlib import Path, PurePosixPath
 import shutil
 import sys
+from render_embedded_unit import unit_path
 
 SOURCE = Path(__file__).resolve().parent
 FILES = ('run.py', 'receive_only.py', 'topology_server.py', 'settings.example.json',
@@ -29,6 +30,21 @@ def unit_quote(value):
         raise ValueError('newline or NUL in path')
     return json.dumps(value.replace('%', '%%'), ensure_ascii=False)
 
+def service_unit(component, target, python):
+    target=PurePosixPath(unit_path(target));python=unit_path(python)
+    if component not in ('receiver','uploader','control'):raise ValueError('invalid component')
+    if component=='control':
+        args=(python,'-u',target/'remote_worker.py','--config',target/'control-settings.json')
+        description='Pi gateway remote control'
+    else:
+        args=(python,'-u',target/'run.py',component,'--config',target/'settings.json')
+        description='Pi gateway '+component
+    return ('[Unit]\nDescription='+description+'\nAfter=network.target\n\n'
+            '[Service]\nType=simple\nWorkingDirectory='+unit_path(target)+'\nExecStart='+
+            ' '.join(unit_quote(x) for x in args)+'\n'
+            'Restart=on-failure\nRestartSec=5\nNoNewPrivileges=true\n\n'
+            '[Install]\nWantedBy=default.target\n')
+
 
 def main():
     p = argparse.ArgumentParser(description=__doc__)
@@ -37,6 +53,9 @@ def main():
     if not a.target.is_absolute():
         p.error('target must be absolute')
     target = a.target
+    # Reject unsafe unit syntax before creating any installation files.
+    unit_path(target)
+    unit_path(sys.executable)
     # Never merge into an existing installation or replace its state/configuration.
     target.mkdir(parents=True, exist_ok=False, mode=0o700)
     for name in FILES:
@@ -60,17 +79,9 @@ def main():
     units = target/'systemd'
     units.mkdir()
     for component in ('receiver', 'uploader'):
-        cmd = ' '.join(unit_quote(x) for x in (sys.executable, '-u', target/'run.py', component, '--config', target/'settings.json'))
-        content = ('[Unit]\nDescription=Pi gateway '+component+'\nAfter=network.target\n\n'
-                   '[Service]\nType=simple\nWorkingDirectory='+unit_quote(target)+'\nExecStart='+cmd+'\n'
-                   'Restart=on-failure\nRestartSec=5\nNoNewPrivileges=true\n\n'
-                   '[Install]\nWantedBy=default.target\n')
+        content = service_unit(component,target,sys.executable)
         (units/('pi-gateway-'+component+'.service')).write_text(content, encoding='utf-8')
-    cmd = ' '.join(unit_quote(x) for x in (sys.executable, '-u', target/'remote_worker.py', '--config', target/'control-settings.json'))
-    content = ('[Unit]\nDescription=Pi gateway remote control\nAfter=network.target\n\n'
-               '[Service]\nType=simple\nWorkingDirectory='+unit_quote(target)+'\nExecStart='+cmd+'\n'
-               'Restart=on-failure\nRestartSec=5\nNoNewPrivileges=true\n\n'
-               '[Install]\nWantedBy=default.target\n')
+    content = service_unit('control',target,sys.executable)
     (units/'pi-gateway-control.service').write_text(content, encoding='utf-8')
     print('Created installation and unit templates. Edit settings.json; no service has been started.')
 
