@@ -53,6 +53,15 @@ class LinuxSupervisor(unittest.TestCase):
           'capabilities':['tailscale'],'two_source_once_enabled':False,'four_flow_enabled':False,
           'tailscale':{'mapping':str(state/'tailnet-control.json'),'manual_contract_verified':False},'lora':{'enabled':False}}
   config_path=root/'cloud.json';config_path.write_text(json.dumps(config));os.chmod(config_path,0o600)
+  # These are independent synthetic, complete journals, never field state.
+  from remote_worker import Worker,demo_identity
+  import sqlite3
+  demo_identity(config,cloud)
+  worker=Worker(cloud,{'site_id':'lab_01','gateway_id':'test_gateway'},[],None,None,None);worker.close()
+  db=sqlite3.connect(str(cloud/'remote-workbench-stage.sqlite'))
+  db.executescript('CREATE TABLE stage(id TEXT PRIMARY KEY,plan TEXT NOT NULL,claim TEXT NOT NULL,local_id TEXT,state TEXT NOT NULL);'
+                   'CREATE TABLE stage_events(id TEXT,seq INTEGER,kind TEXT,data TEXT,ack INTEGER);'
+                   'CREATE TABLE stage_packets(id TEXT,packet TEXT,state TEXT);');db.close()
   command=[sys.executable,'-B',str(HERE/'embedded_workbench_run.py'),'--workbench-root',str(target),
            '--cloud-config',str(config_path),'--workbench-state',str(state),'--bind-existing-state']
   return target,cloud,state,settings,command
@@ -86,7 +95,7 @@ class LinuxSupervisor(unittest.TestCase):
     occupied.bind(('127.0.0.1',settings['studio_port']));occupied.listen()
     proc=subprocess.run(cmd,stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL,timeout=20,env=clean_env())
    self.assertNotEqual(proc.returncode,0)
-   self.assertFalse((cloud/'remote-claims.sqlite').exists())
+   self.assertTrue((cloud/'remote-claims.sqlite').is_file())
  def test_invalid_cloud_initialization_is_explicitly_failed(self):
   if not shutil.which('node'):self.skipTest('Node is required')
   with tempfile.TemporaryDirectory() as tmp:
@@ -95,7 +104,45 @@ class LinuxSupervisor(unittest.TestCase):
    proc=subprocess.Popen(cmd,stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL,env=clean_env())
    try:
     health=self.wait_health(settings['studio_port'],'failed',proc)
-    self.assertIsNone(health['last_contact_age_ms']);self.assertFalse((cloud/'remote-claims.sqlite').exists())
+    self.assertIsNone(health['last_contact_age_ms']);self.assertTrue((cloud/'remote-claims.sqlite').is_file())
+   finally:self.stop_process(proc)
+ def test_real_supervisor_rejects_unsafe_existing_journals_before_listening(self):
+  if not shutil.which('node'):self.skipTest('Node is required')
+  import sqlite3
+  from startup_preflight import NAMES
+  cases=[('done_invalid','done','{"state":"submitted"}'),('execute','execute',None),('report','report',None),('observe','observe',None),('bad_report','done','broken'),('corrupt','done',None),('missing','done',None)]
+  for label,stage,report in cases:
+   with self.subTest(case=label),tempfile.TemporaryDirectory() as tmp:
+    root=Path(tmp);target,cloud,state,settings,cmd=self.fixture(root)
+    if label=='corrupt':(cloud/NAMES[1]).write_bytes(b'broken sqlite')
+    elif label=='missing':(cloud/NAMES[1]).unlink()
+    else:
+     db=sqlite3.connect(str(cloud/NAMES[0]));db.execute('INSERT INTO work(request_id,claim_id,command,stage,report) VALUES(?,?,?,?,?)',('synthetic','a'*64,'{}',stage,report));db.commit();db.close()
+    proc=subprocess.run(cmd,stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL,timeout=30,env=clean_env())
+    self.assertNotEqual(proc.returncode,0)
+    with socket.socket() as sock:
+     sock.settimeout(.2);self.assertNotEqual(sock.connect_ex(('127.0.0.1',settings['studio_port'])),0)
+    self.assertFalse((state/'control-guard.pending').exists())
+ def test_real_supervisor_holds_unknown_before_offline_cloud_init(self):
+  if not shutil.which('node'):self.skipTest('Node is required')
+  import http.client,sqlite3
+  from startup_preflight import NAMES
+  with tempfile.TemporaryDirectory() as tmp:
+   root=Path(tmp);target,cloud,state,settings,cmd=self.fixture(root)
+   ident={'site_id':'lab_01','gateway_id':'test_gateway'}
+   command={**ident,'request_id':'synthetic','transport':'tailscale','src':'02:00:00:00:00:01','dst':'02:00:00:00:00:02','payload_hex':'01'}
+   report={**ident,'claim_id':'a'*64,'state':'unknown','detail':'fake','source':None,'receipt':None}
+   db=sqlite3.connect(str(cloud/NAMES[0]));db.execute('INSERT INTO work(request_id,claim_id,command,stage,report) VALUES(?,?,?,?,?)',('synthetic','a'*64,json.dumps(command),'done',json.dumps(report)));db.commit();db.close()
+   proc=subprocess.Popen(cmd,stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL,env=clean_env())
+   try:
+    self.wait_health(settings['studio_port'],'unavailable',proc)
+    self.assertTrue((state/'control-guard.pending').exists())
+    port=settings['studio_port'];conn=http.client.HTTPConnection('127.0.0.1',port,timeout=4)
+    try:
+     body=json.dumps({'origin':'02:00:00:00:00:01','dst':'02:00:00:00:00:02','payload_hex':'01','request_id':'fake-guard-1'})
+     conn.request('POST','/api/v1/inject',body,{'Origin':'http://127.0.0.1:%d'%port,'Content-Type':'application/json'})
+     response=conn.getresponse();data=json.loads(response.read());self.assertNotEqual(response.status,200);self.assertIn('busy',str(data).lower())
+    finally:conn.close()
    finally:self.stop_process(proc)
  def test_restart_reuses_original_state_and_confirms_real_empty_poll(self):
   if not shutil.which('node'):self.skipTest('Node is required')
@@ -116,7 +163,7 @@ class LinuxSupervisor(unittest.TestCase):
      self.wait_health(settings['studio_port'],'online',proc)
      self.assertTrue((cloud/'remote-claims.sqlite').is_file(),'online must mean worker constructed')
     finally:self.stop_process(proc)
-    error=proc.stderr.read().decode('utf8','replace');self.assertEqual(proc.returncode,0,error);self.assertNotIn('ProgrammingError',error)
+    error=proc.stderr.read().decode('utf8','replace');proc.stderr.close();self.assertEqual(proc.returncode,0,error);self.assertNotIn('ProgrammingError',error)
     binding=(cloud/'embedded-state-binding.json').read_bytes()
     second=[x for x in cmd if x!='--bind-existing-state']
     proc=subprocess.Popen(second,stdout=subprocess.DEVNULL,stderr=subprocess.PIPE,env=clean_env())
@@ -124,7 +171,7 @@ class LinuxSupervisor(unittest.TestCase):
      self.wait_health(settings['studio_port'],'online',proc)
      self.assertTrue((cloud/'remote-claims.sqlite').is_file(),'worker must reopen original state')
     finally:self.stop_process(proc)
-    error=proc.stderr.read().decode('utf8','replace');self.assertEqual(proc.returncode,0,error);self.assertNotIn('ProgrammingError',error)
+    error=proc.stderr.read().decode('utf8','replace');proc.stderr.close();self.assertEqual(proc.returncode,0,error);self.assertNotIn('ProgrammingError',error)
     self.assertEqual((cloud/'embedded-state-binding.json').read_bytes(),binding)
     self.assertGreaterEqual(Handler.calls,2)
   finally:server.shutdown();server.server_close();thread.join(3)

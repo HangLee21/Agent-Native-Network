@@ -10,6 +10,8 @@ class UnifiedDispatcher:
         self.worker, self.stage = owned_worker, stage
 
     def step(self):
+        if self.worker.resolution.outstanding():
+            self.worker.step();return
         if self.stage.active is not None:
             row=self.stage.db.execute('SELECT state FROM stage WHERE id=?',(self.stage.active,)).fetchone()
             if row and row[0]=='unknown' and self.stage.reconcile_unknown():return

@@ -11,10 +11,11 @@ from stage_dispatcher import StageDispatcher
 from workbench_stage_cloud import WorkbenchStageCloud
 from unified_dispatcher import UnifiedDispatcher
 
-def compose(studio, worker, cloud, state_dir, *, enable_four=False):
+def compose(studio, worker, cloud, state_dir, *, enable_four=False, enable_single_resolution=False, preheld=False):
     if not isinstance(studio.injector,StageReservingInjector) or studio.mobility.injector is not studio.injector:
         raise ValueError('Studio and MobilityRunner must share the reserving injector')
     if type(enable_four) is not bool:raise ValueError('invalid four-flow setting')
+    if type(enable_single_resolution) is not bool:raise ValueError('invalid resolution setting')
     runner=studio.mobility
     if enable_four:
         from four_flow_runner import FourFlowRunner
@@ -26,4 +27,11 @@ def compose(studio, worker, cloud, state_dir, *, enable_four=False):
     owner=OneOwner(runner)
     stage=StageDispatcher(state_dir/'remote-workbench-stage.sqlite',worker.identity,
                           WorkbenchStageCloud(cloud,owner,task_modes=['four_flow_v1'] if enable_four else None),owner,studio.injector)
-    return UnifiedDispatcher(OwnedWorker(worker,owner),stage)
+    owned=OwnedWorker(worker,owner,cloud if enable_single_resolution else None)
+    if preheld:
+        owner._cloud_owner=owned.identity
+        owned.held=True
+    elif owned.resolution.outstanding():
+        owner.begin_cloud(owned.identity)
+        owned.held=True
+    return UnifiedDispatcher(owned,stage)

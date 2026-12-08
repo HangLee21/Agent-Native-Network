@@ -24,6 +24,29 @@ class FakeRunner:
         self.data.update(state='completed',restoration='restored')
 
 class OwnerTests(unittest.TestCase):
+    def test_audited_old_unknowns_block_poll_until_all_resolved(self):
+        import json
+        from test_two_source_once import FLOW1
+        class Cloud:
+            def __init__(self):self.resolved=False;self.polls=0
+            def post(self,path,body,**kw):
+                if path.endswith('/resolution'):
+                    return {'request_id':body['command']['request_id'],'resolved':self.resolved,'state':'resolved_unknown','evidence_ref':'audit-1','resolved_at_ms':1}
+                self.polls+=1;return {'command':None}
+        with tempfile.TemporaryDirectory() as tmp:
+            base=Path(tmp);cloud=Cloud();owner=OneOwner(FakeRunner(SerialInjector(config_path=base/'inject.json')))
+            worker=Worker(base,IDENTITY,['tailscale'],cloud,Adapters(),Monitor())
+            command={**IDENTITY,'transport':'tailscale',**{k:FLOW1[k] for k in ('request_id','src','dst','payload_hex')}}
+            report=worker.report(CLAIM,'unknown','fixture')
+            worker.db.execute('INSERT INTO work(request_id,claim_id,command,stage,report) VALUES(?,?,?,?,?)',
+                              (command['request_id'],CLAIM,json.dumps(command),'done',json.dumps(report)))
+            owned=OwnedWorker(worker,owner,cloud)
+            try:
+                owned.step();self.assertTrue(owned.held);self.assertEqual(cloud.polls,0)
+                cloud.resolved=True;owned.next_resolution_attempt=0;owned.step()
+                self.assertFalse(owned.held);self.assertEqual(cloud.polls,1)
+                self.assertEqual(json.loads(worker.db.execute('SELECT report FROM work').fetchone()[0])['state'],'unknown')
+            finally:owned.close()
     def test_restored_stage_retains_guard_until_cloud_terminal_confirmation(self):
         with tempfile.TemporaryDirectory() as tmp:
             raw=SerialInjector(config_path=Path(tmp)/'inject.json');wrapped=StageReservingInjector(raw)

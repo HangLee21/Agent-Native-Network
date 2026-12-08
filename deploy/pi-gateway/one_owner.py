@@ -5,7 +5,9 @@ network endpoint or recovery decision is created by this component.
 """
 import threading
 import json
+import time
 from local_workbench_bridge import LocalWorkbenchBridge
+from single_resolution import SingleResolution
 
 class OneOwner:
     def __init__(self, runner):
@@ -46,22 +48,25 @@ class OwnedWorker:
     exception, unknown result or restart leaves the original marker in place.
     This adapter is opt-in; no independent background service is started.
     """
-    def __init__(self, worker, owner):
+    def __init__(self, worker, owner, resolution_cloud=None):
         self.worker, self.owner = worker, owner
         self.identity = 'dispatcher'
         self.held = False
+        self.resolution = SingleResolution(worker.db, worker.identity, resolution_cloud)
+        self.next_resolution_attempt = 0
 
     def step(self):
         if not self.held:
             self.owner.begin_cloud(self.identity)
             self.held = True
+        if self.resolution.outstanding():
+            now=time.monotonic()
+            if now < self.next_resolution_attempt:return
+            self.next_resolution_attempt=now+5
+            if not self.resolution.reconcile():return
         self.worker.step()
         pending = self.worker.db.execute("SELECT 1 FROM work WHERE stage!='done' LIMIT 1").fetchone()
-        reports = self.worker.db.execute("SELECT report FROM work WHERE stage='done'").fetchall()
-        try:
-            unknown = any(not isinstance(r[0], str) or json.loads(r[0]).get('state') == 'unknown' for r in reports)
-        except (ValueError, TypeError, AttributeError):
-            unknown = True
+        unknown = self.resolution.outstanding()
         if not pending and not unknown and not self.worker.scenarios.blocked() and not self.worker.scenarios.next_delivery():
             self.owner.finish_cloud(self.identity, outcome='completed', evidence_complete=True)
             self.held = False

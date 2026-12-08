@@ -15,6 +15,7 @@ FILES = ('run.py', 'receive_only.py', 'topology_server.py', 'settings.example.js
          'unified_dispatcher.py', 'four_flow_runner.py', 'multiplex_runner.py',
          'phase_reserving_client.py', 'local_workbench_bridge.py',
          'render_embedded_unit.py',
+         'check_service_environment.py', 'single_resolution.py', 'startup_preflight.py', 'legacy_journal_migration.py', 'migration_guard.py', 'bootstrap_new_state.py',
          'cloud_startup.py',
          'cloud_lifecycle.py',
          'bind_retry.py',
@@ -47,6 +48,8 @@ def main():
     shutil.copytree(workbench,target/'local-workbench',ignore=shutil.ignore_patterns('__pycache__','*.pyc','state','state-binding.json'))
     state = target/'state'
     state.mkdir(mode=0o700)
+    info=state.stat()
+    (state/'new-installation.json').write_text(json.dumps({'state':'prepared','identity':[info.st_dev,info.st_ino]})+'\n',encoding='utf8')
     settings = json.loads((target/'settings.example.json').read_text(encoding='utf-8'))
     settings['state_dir'] = str(state)
     (target/'settings.json').write_text(json.dumps(settings, indent=2)+'\n', encoding='utf-8')

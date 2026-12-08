@@ -60,6 +60,14 @@ def main():
             self._cloud_close_error=None
             self._cloud_health_lock=threading.Lock();self._cloud_stop=threading.Event()
             self._cloud_state='waiting_for_supervisor';self._cloud_last_contact=None
+            self._cloud_preheld=False
+            # Protect original unresolved work before opening the Studio HTTP
+            # listener, including while the network or cloud probe is down.
+            from startup_preflight import check as startup_check
+            snapshot=startup_check(state)
+            if snapshot['hold']:
+                self.injector.reserve_mobility('cloud_dispatcher')
+                self._cloud_preheld=True
         def _health_set(self,state,contact=False):
             with self._cloud_health_lock:
                 self._cloud_state=state
@@ -85,7 +93,8 @@ def main():
                             return result
                     cloud=HealthCloud(config['server_url'],identity['gateway_token'],allow_demo_http=demo)
                     enabled=config.get('two_source_once_enabled',False);four=config.get('four_flow_enabled',False)
-                    if type(enabled) is not bool or type(four) is not bool:raise ValueError('invalid task settings')
+                    resolution=config.get('single_resolution_enabled',False)
+                    if type(enabled) is not bool or type(four) is not bool or type(resolution) is not bool:raise ValueError('invalid task settings')
                 except Exception as exc:
                     self._health_set('failed');print('embedded cloud initialization failed: '+type(exc).__name__,flush=True);return
                 # Empty modes cannot claim a command. This is a real poll and
@@ -102,7 +111,7 @@ def main():
                 try:
                     self._cloud_monitor=NodeMonitor(config);self._cloud_monitor.start()
                     worker=Worker(state,identity,modes,cloud,Adapters(config),self._cloud_monitor,run_channel=DualCloud(cloud) if enabled else None)
-                    self._cloud_dispatch=compose(self,worker,cloud,state,enable_four=four)
+                    self._cloud_dispatch=compose(self,worker,cloud,state,enable_four=four,enable_single_resolution=resolution,preheld=self._cloud_preheld)
                     # A successful probe alone is not a running worker.
                     self._health_set('online')
                 except Exception as exc:
