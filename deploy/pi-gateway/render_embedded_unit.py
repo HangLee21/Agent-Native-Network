@@ -7,29 +7,36 @@ def unit_quote(value):
     if any(c in value for c in '\r\n\x00'):raise ValueError('newline or NUL in path')
     return json.dumps(value.replace('%','%%'),ensure_ascii=False)
 
+def unit_path(value):
+    """Unquoted systemd path; reject syntax rather than guess its escaping."""
+    value=str(value)
+    if (not re.fullmatch(r'/[A-Za-z0-9_./ -]*',value) or
+        value.rstrip()!=value or posixpath.normpath(value)!=value):
+        raise ValueError('canonical absolute POSIX path with safe characters required')
+    return value
+
 def render(launcher,workbench,state,config):
     for value in (launcher,workbench,state,config):
-        if not value.is_absolute():raise ValueError('absolute paths required')
-    args=(sys.executable,'-B',launcher,'--workbench-root',workbench,'--workbench-state',state,'--cloud-config',config)
+        unit_path(value)
+    args=(unit_path(sys.executable),'-B',launcher,'--workbench-root',workbench,'--workbench-state',state,'--cloud-config',config)
     return ('[Unit]\nDescription=Embedded local network workbench and cloud control\nAfter=network.target\n\n'
-            '[Service]\nType=simple\nWorkingDirectory='+unit_quote(workbench)+'\nExecStart='+' '.join(unit_quote(x) for x in args)+
+            '[Service]\nType=simple\nWorkingDirectory='+unit_path(workbench)+'\nExecStart='+' '.join(unit_quote(x) for x in args)+
             '\nRestart=no\n\n[Install]\nWantedBy=default.target\n')
 
 def posix_environment_path(value):
-    if not isinstance(value,str) or not value.startswith('/') or posixpath.normpath(value)!=value or any(c in value for c in ':\r\n\x00%$'):
-        raise ValueError('canonical absolute POSIX environment path required')
-    return value
+    if not isinstance(value,str):raise ValueError('canonical absolute POSIX environment path required')
+    return unit_path(value)
 
 def render_system(launcher,workbench,state,config,service_user,python_executable,node_dir,service_home):
     for value in (launcher,workbench,state,config,python_executable):
-        if not isinstance(value,Path) or not value.is_absolute():raise ValueError('absolute paths required')
+        unit_path(value)
     if not isinstance(service_user,str) or not re.fullmatch(r'[a-z_][a-z0-9_-]{0,30}\$?',service_user):
         raise ValueError('invalid system service user')
     node_dir=posix_environment_path(node_dir);service_home=posix_environment_path(service_home)
     args=(python_executable,'-B',launcher,'--workbench-root',workbench,'--workbench-state',state,'--cloud-config',config)
     return ('[Unit]\nDescription=Embedded local network workbench and cloud control\n'
             'Wants=network-online.target\nAfter=network-online.target\nStartLimitIntervalSec=300\nStartLimitBurst=3\n\n'
-            '[Service]\nType=simple\nUser='+service_user+'\nWorkingDirectory='+unit_quote(workbench)+
+            '[Service]\nType=simple\nUser='+service_user+'\nWorkingDirectory='+unit_path(workbench)+
             '\nEnvironment='+unit_quote('HOME='+service_home)+
             '\nEnvironment='+unit_quote('PATH='+node_dir+':/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin')+
             '\nExecStart='+' '.join(unit_quote(x) for x in args)+

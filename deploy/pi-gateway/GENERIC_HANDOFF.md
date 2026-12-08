@@ -1,6 +1,6 @@
 # Pi 工作台与云控制：系统服务交接
 
-本文对应候选 11；代码和完整依赖以本目录 `RUN_MANIFEST.json` 为准。候选基于 10，增加持久迁移完成屏障、可审计续办和新安装身份初始化。候选尚待 C 复审及 H 的隔离 Linux/systemd 验证，不能据此直接切换现场。Pi 的 user linger 为 no，以下统一采用 root 管理的系统级 unit，进程以 `User=eora` 运行，不依赖用户登录。
+本文对应候选 12；代码和完整依赖以本目录 `RUN_MANIFEST.json` 为准。候选基于 11，修正 systemd WorkingDirectory 的编码并增加真实 systemd-analyze 验证入口。候选尚待 C 复审及 H 的隔离 Linux/systemd 验证，不能据此直接切换现场。Pi 的 user linger 为 no，以下统一采用 root 管理的系统级 unit，进程以 `User=eora` 运行，不依赖用户登录。
 
 候选包含通用工作台及其 decoder、`tools/flight_link`、静态资源和测试，不包含现场映射或凭据。需要 Python 3.9+、Node.js 22.18+ 或 24.12+ 和 OpenSSH。需以 eora 的 systemd 非交互环境核对 Python、Node、SSH 的路径、HOME、私钥与 known_hosts 权限；`network-online.target` 不保证 Tailscale 已就绪。
 
@@ -61,9 +61,9 @@ curl -fsS http://127.0.0.1:<原Studio端口>/api/v1/embedded-cloud/health
 
 ## 验证范围
 
-在候选 11 目录运行 `python3 -B -m unittest test_linux_supervisor -v`，使用临时空映射、随机回环端口和临时状态，检查 supervisor 启动、单实例、端口占用、云初始化失败及原状态重启；不连接现场或 ECS。再运行 `python3 -B -m unittest test_real_workbench_reserve test_four_flow_runner test_render_embedded_unit -v`。这些 Linux 测试仍须 H 在隔离环境实际运行并留存结果；Windows 上的跳过不算通过。
+在候选 12 目录运行 `python3 -B -m unittest test_linux_supervisor -v`，使用临时空映射、随机回环端口和临时状态，检查 supervisor 启动、单实例、端口占用、云初始化失败及原状态重启；不连接现场或 ECS。再运行 `python3 -B -m unittest test_real_workbench_reserve test_four_flow_runner test_render_embedded_unit -v`。这些 Linux 测试仍须 H 在隔离环境实际运行并留存结果；Windows 上的跳过不算通过。
 
-候选 08 的历史 Windows 回归与 E1 Java/H2 加假节点组合位于相邻 `20261208-embedded-systemd-08/` 的 `systemd08-regression.log`、`systemd08-java-stage.log` 和 `systemd08-java-four.log`；不能作为候选 11 已重新完成的证据。09 的定向回归及新的单包解除联测见主任务卡。手动所选链路是允许的相邻边，不保证板端实际转发路径；目的板路由层记录不证明上层应用处理。原五节点 complex multi_flow 含现有固件无法表达的有向过滤，仍不可执行，不能与四节点两流混同。上述验证均不构成实机无线、实际 systemd 开机或现场验收。
+候选 08 的历史 Windows 回归与 E1 Java/H2 加假节点组合位于相邻 `20261208-embedded-systemd-08/` 的 `systemd08-regression.log`、`systemd08-java-stage.log` 和 `systemd08-java-four.log`；不能作为候选 12 已重新完成的证据。09 的定向回归及新的单包解除联测见主任务卡。手动所选链路是允许的相邻边，不保证板端实际转发路径；目的板路由层记录不证明上层应用处理。原五节点 complex multi_flow 含现有固件无法表达的有向过滤，仍不可执行，不能与四节点两流混同。上述验证均不构成实机无线、实际 systemd 开机或现场验收。
 
 停止后重启时，候选 Studio 在 Linux 使用 SO_REUSEADDR 处理自身已关闭连接的 TIME_WAIT；实际已有活跃监听者时立即拒绝，不抢占。若此前旧版监听器未设置复用且无活跃监听者，允许最多70秒等待端口释放，supervisor 的就绪上限为75秒；等待期间不会启动云调度。SO_REUSEADDR 与等待行为仍须 H 在隔离 Linux 实测，不能视作消除了不合作客户端。
 
@@ -84,7 +84,7 @@ python3 -B /absolute/new/pi-gateway/single_resolution.py --preview /absolute/ori
 env -i HOME=/home/eora PATH=/absolute/reviewed/node/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin /usr/bin/python3 -B /absolute/new/pi-gateway/check_service_environment.py --user eora --home /home/eora --node-dir /absolute/reviewed/node/bin
 ```
 
-此检查验证系统账户 HOME、Node 和 SSH 命令可启动，以及 SSH 目录与 known_hosts 可读；不验证 SSH 私钥、认证或节点可达。Node 目录须由现场审核后明确填入，不能把本示例路径直接用于生产。候选 11 尚待 Linux 真机隔离验证、完整重启检查及 C 审，不可据此切换现场。
+此检查验证系统账户 HOME、Node 和 SSH 命令可启动，以及 SSH 目录与 known_hosts 可读；不验证 SSH 私钥、认证或节点可达。Node 目录须由现场审核后明确填入，不能把本示例路径直接用于生产。候选 12 尚待 Linux 真机隔离验证、完整重启检查及 C 审，不可据此切换现场。
 
 
 ## 旧单包版本的账本迁移（先预览，不在运行中操作）
@@ -115,3 +115,16 @@ H 的只读证据显示原单包两库为 mode 0644；工具不更改其文件�
 安装器只为自己新建的空 state 记录 prepared；配置好私有 cloud 配置后，由服务用户执行 `python3 -B /absolute/new/pi-gateway/bootstrap_new_state.py --cloud-config /absolute/private/control-settings.json`。demo 模式先按明确的 site/gateway 创建并绑定身份，之后创建空账本；已有原 state 不运行该命令。prepared 或失败时启动拒绝，须审计失败原因，不用新目录代替原状态。安装器绝不自动生成现场凭据。
 
 11 的迁移 guard 在原 claims 库中保存状态、原始库逻辑摘要、状态目录身份和创建库身份；创建库带关联标记，完成后启动会核对标记及目录/文件身份并同步。10 的旧意图 marker 或缺失/损坏 guard 不自动接受，必须独立审核。迁移恢复不证明非合作客户端或远端在途已排空，未决云命令保持原 unknown。
+
+
+## systemd 路径及真实验证
+
+12 的 `WorkingDirectory=` 输出未加引号的绝对路径，允许路径内部空格；`ExecStart` 的各个参数仍分别引用。为避免 systemd 语法歧义，生成器只接受规范绝对 POSIX 路径及 ASCII 字母、数字、下划线、斜杠、点、连字符和内部空格；控制字符、反斜杠、引号、百分号、美元符号、分号、冒号等拒绝。部署路径须满足该约束，切勿靠修改生成的 unit 绕过。
+
+在独立 Linux 假目录运行：
+
+```sh
+python3 -B -m unittest test_render_embedded_unit -v
+```
+
+测试使用真实 `systemd-analyze verify` 对含空格的生成 unit 校验，不启动服务、不修改 systemd 配置；也检查恶意字符拒绝。Windows 上该项会跳过，不等于通过。最终实际 unit 仍由负责人在目标主机执行 `systemd-analyze verify /absolute/review/pi-embedded-workbench.service` 并审核服务用户、PATH/HOME和原状态，未审前不要安装/启动。
