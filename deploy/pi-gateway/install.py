@@ -8,7 +8,7 @@ import sys
 
 SOURCE = Path(__file__).resolve().parent
 FILES = ('run.py', 'receive_only.py', 'topology_server.py', 'settings.example.json',
-         'remote_worker.py', 'remote_execution.py', 'node_monitor.py', 'tailnet_client.py', 'downlink_receiver.py',
+         'remote_worker.py', 'remote_execution.py', 'packet_event_evidence.py', 'node_monitor.py', 'tailnet_client.py', 'downlink_receiver.py',
          'control-settings.example.json', 'REMOTE_CONTROL.md',
          'tools/mobile_gateway/__init__.py', 'tools/mobile_gateway/upload.py',
          'tools/mobile_gateway/topology_upload.py', 'README.md')

@@ -8,7 +8,8 @@ import sqlite3
 import time
 import uuid
 
-from tailnet_client import TailnetClient
+from tailnet_client import TailnetClient, TailnetError, TailnetTransientError
+from packet_event_evidence import match_rx_local
 from topology_server import validate_tx_config
 
 MAC = re.compile(r'^(?:[0-9a-f]{2}:){5}[0-9a-f]{2}$')
@@ -176,35 +177,86 @@ class Adapters:
                 pass
         return modes
 
-    def destination_receipt(self, command, result):
+    def destination_receipt(self, command, result, diagnostics=None, deadline=None):
+        diag = diagnostics if diagnostics is not None else {}
+        diag.update(reason='unsupported', retryable=False)
         if command['transport'] != 'tailscale' or result.get('status') != 'source_accepted':
             return None
         cfg = self.config.get('tailscale')
         try:
             client = self.tailnet_factory(cfg['mapping'])
-            info = client.call(command['dst'], 'info', {}, uuid.uuid4().hex, timeout=12)
+            def remaining():
+                left=12 if deadline is None else min(12,deadline-time.monotonic())
+                if left<=0:raise TimeoutError('observation budget exhausted')
+                return left
+            info = client.call(command['dst'], 'info', {}, uuid.uuid4().hex, timeout=remaining())
             boot = info.get('boot_id')
             if type(boot) is not int or not 1 <= boot <= 0xffffffff:
+                diag.update(reason='observer_boot_invalid', retryable=False)
                 return None
             args = {'boot_id': boot, 'origin': command['src'], 'origin_boot': result['origin_boot'],
                     'seq': result['packet_seq'], 'dst': command['dst'], 'payload_hex': command['payload_hex']}
-            reply = client.call(command['dst'], 'cached_find', args, uuid.uuid4().hex, timeout=12)
+            reply = client.call(command['dst'], 'cached_find', args, uuid.uuid4().hex, timeout=remaining())
             age = reply.get('age_ms')
             if (reply.get('source') != 'reader_cache' or reply.get('observer') != command['dst'] or
-                    reply.get('boot_id') != boot or type(age) is not int or not 0 <= age <= 30000 or
+                    reply.get('boot_id') != boot or type(age) is not int or age < 0 or
                     not isinstance(reply.get('records'), list)):
+                diag.update(reason='cache_identity_or_shape_invalid', retryable=False)
+                return None
+            if age > 30000 or reply.get('stale') is True:
+                diag.update(reason='cache_stale', retryable=True)
                 return None
             for row in reply['records']:
                 if (isinstance(row, dict) and row.get('kind') == 'destination_received' and
                         all(row.get(k) == v for k, v in args.items() if k != 'boot_id') and
                         type(row.get('cursor')) is int and row['cursor'] > 0):
+                    diag.update(reason='matched', retryable=False)
                     return {'origin': command['src'], 'origin_boot': result['origin_boot'],
                             'seq': result['packet_seq'], 'dst': command['dst'], 'payload_hex': command['payload_hex'],
                             'observer': command['dst'], 'observer_boot': boot,
                             'kind': 'destination_received', 'source': 'reader_cache'}
+            diag.update(reason='cache_no_match_history_gap' if reply.get('gap') is True else 'cache_no_match', retryable=True)
+        except TimeoutError:
+            diag.update(reason='observation_budget_expired', retryable=False)
+        except TailnetTransientError:
+            diag.update(reason='cache_transport_transient', retryable=True)
+        except TailnetError:
+            diag.update(reason='cache_remote_or_identity_rejected', retryable=False)
         except Exception:
-            pass
+            diag.update(reason='cache_read_unavailable', retryable=False)
         return None
+
+    def journal_observation(self, command, result, deadline=None):
+        cfg=self.config.get('tailscale')
+        if (command.get('transport')!='tailscale' or result.get('status')!='source_accepted' or
+                not isinstance(cfg,dict) or cfg.get('rx_journal_enabled') is not True):
+            return None, 'journal_not_enabled'
+        try:
+            client=self.tailnet_factory(cfg['mapping'])
+            def remaining():
+                left=12 if deadline is None else min(12,deadline-time.monotonic())
+                if left<=0:raise TimeoutError('observation budget exhausted')
+                return left
+            info=client.call(command['dst'],'info',{},uuid.uuid4().hex,timeout=remaining())
+            boot=info.get('boot_id')
+            if type(boot) is not int or not 1<=boot<=0xffffffff:return None,'journal_boot_invalid'
+            source={'origin':command['src'],'origin_boot':result['origin_boot'],'seq':result['packet_seq'],
+                    'dst':command['dst'],'payload_hex':command['payload_hex']}
+            reply=client.call(command['dst'],'rx_journal_find',dict(source,boot_id=boot,session=None),uuid.uuid4().hex,timeout=remaining())
+            event=reply.get('evidence')
+            if event is None:return None,'journal_no_match'
+            if not isinstance(event,dict) or event.get('session')!=reply.get('session') or event.get('kind')!='rx_local' or event.get('source')!='packet_events_journal':
+                return None,'journal_reply_invalid'
+            raw={'type':'event','session':event.get('session'),'ordinal':event.get('ordinal'),
+                 'received_unix_ms':event.get('received_unix_ms'),
+                 'event':{'schema':'mid.serial.v1','event':'rx_local','node_id':event.get('observer'),
+                          'boot_id':event.get('observer_boot'),**{k:event.get(k) for k in source}}}
+            matched=match_rx_local(raw,source,command['dst'],boot)
+            return (matched,'journal_rx_local') if matched is not None else (None,'journal_reply_invalid')
+        except TimeoutError:return None,'observation_budget_expired'
+        except TailnetTransientError:return None,'journal_transport_transient'
+        except TailnetError:return None,'journal_unavailable_or_identity_rejected'
+        except Exception:return None,'journal_read_unavailable'
 
     def lora_feedback(self, result):
         cfg = self.config.get('lora', {})

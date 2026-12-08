@@ -30,7 +30,12 @@ def main():
         from tools.mobile_gateway.upload import _configuration
         env = os.environ.copy()
         env.update(NETWORK_SERVER_URL=server, NETWORK_SITE_ID=site)
-        valid, reason = _configuration(env)
+        demo = config.get('demo_http', False)
+        if type(demo) is not bool:
+            raise ValueError('demo_http must be boolean')
+        if demo:
+            env['NETWORK_TOKEN'] = ''
+        valid, reason = _configuration(env, allow_demo_http=demo)
         if not valid:
             raise ValueError(reason)
         state_dir = Path(config['state_dir'])
@@ -44,9 +49,12 @@ def main():
         os.set_inheritable(lock, True)
         env['PYTHONPATH'] = str(ROOT)
         os.chdir(ROOT)
-        os.execve(sys.executable, [sys.executable, '-u', '-m', 'tools.mobile_gateway.topology_upload',
+        args = [sys.executable, '-u', '-m', 'tools.mobile_gateway.topology_upload',
                   '--source', 'http://127.0.0.1:%d/api/v1/lora/topology' % http,
-                  '--state', str(state_dir/'topology-publisher.sqlite'), '--interval', str(interval)], env)
+                  '--state', str(state_dir/'topology-publisher.sqlite'), '--interval', str(interval)]
+        if demo:
+            args.append('--demo-http')
+        os.execve(sys.executable, args, env)
     except (ValueError, OSError, KeyError, TypeError, ImportError) as exc:
         print('pi-gateway configuration or startup failed: %s' % type(exc).__name__, file=sys.stderr)
         return 2

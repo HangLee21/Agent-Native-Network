@@ -10,10 +10,12 @@ import sqlite3
 import stat
 import sys
 import time
+import uuid
 from urllib.parse import urlsplit
 
 from remote_execution import Adapters, ExecutionStore, validate
 from node_monitor import NodeMonitor
+from packet_event_evidence import board_receipt
 
 IDENT = re.compile(r'^[A-Za-z0-9_-]{1,96}$')
 BASE = '/api/v1/network/control'
@@ -37,11 +39,58 @@ def credentials(path):
     return value
 
 
+def demo_identity(config, state):
+    site = config.get('site_id')
+    if not isinstance(site, str) or not IDENT.fullmatch(site):
+        raise ValueError('invalid demo site')
+    selected = config.get('gateway_id')
+    if selected is not None and (not isinstance(selected, str) or not IDENT.fullmatch(selected)):
+        raise ValueError('invalid configured demo gateway id')
+    path = state / 'demo-gateway-id'
+    binding = state / 'demo-identity.json'
+    if binding.exists() and not path.exists():
+        raise ValueError('retained demo gateway id is missing')
+    if not binding.exists() and any((state / name).exists() for name in ('remote-claims.sqlite', 'remote-executions.sqlite')):
+        raise ValueError('existing control state has no verified demo identity binding')
+    try:
+        fd = os.open(str(path), os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+    except FileExistsError:
+        pass
+    else:
+        with os.fdopen(fd, 'w', encoding='ascii') as out:
+            out.write(selected if selected is not None else 'gw_' + uuid.uuid4().hex)
+            out.flush()
+            os.fsync(out.fileno())
+    info = path.lstat()
+    if not stat.S_ISREG(info.st_mode) or info.st_uid != os.getuid() or info.st_mode & 0o077:
+        raise ValueError('invalid demo identity file')
+    gateway = path.read_text(encoding='ascii').strip()
+    if not IDENT.fullmatch(gateway):
+        raise ValueError('invalid demo gateway id')
+    if selected is not None and selected != gateway:
+        raise ValueError('configured gateway does not match retained demo identity')
+    try:
+        fd = os.open(str(binding), os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+    except FileExistsError:
+        pass
+    else:
+        with os.fdopen(fd, 'w', encoding='ascii') as out:
+            json.dump({'site_id': site, 'gateway_id': gateway}, out, separators=(',', ':'))
+            out.flush()
+            os.fsync(out.fileno())
+    info = binding.lstat()
+    if not stat.S_ISREG(info.st_mode) or info.st_uid != os.getuid() or info.st_mode & 0o077:
+        raise ValueError('invalid demo identity binding file')
+    if json.loads(binding.read_text(encoding='ascii')) != {'site_id': site, 'gateway_id': gateway}:
+        raise ValueError('site or gateway differs from retained control state')
+    return {'site_id': site, 'gateway_id': gateway, 'gateway_token': ''}
+
+
 class Cloud:
-    def __init__(self, url, token):
+    def __init__(self, url, token, allow_demo_http=False):
         p = urlsplit(url)
         if (not p.hostname or p.username or p.password or p.path not in ('', '/') or p.query or p.fragment or
-                (p.scheme != 'https' and not (p.scheme == 'http' and p.hostname in ('127.0.0.1', 'localhost', '::1')))):
+                (p.scheme != 'https' and not (p.scheme == 'http' and (allow_demo_http is True or p.hostname in ('127.0.0.1', 'localhost', '::1'))))):
             raise ValueError('control server requires HTTPS or test loopback HTTP')
         self.scheme, self.host, self.port, self.token = p.scheme, p.hostname, p.port, token
 
@@ -50,7 +99,10 @@ class Cloud:
         conn = cls(self.host, self.port, timeout=timeout)
         try:
             data = json.dumps(body, separators=(',', ':')).encode()
-            conn.request('POST', BASE+path, data, {'Content-Type': 'application/json', 'Authorization': 'Bearer '+self.token})
+            headers = {'Content-Type': 'application/json'}
+            if self.token:
+                headers['Authorization'] = 'Bearer '+self.token
+            conn.request('POST', BASE+path, data, headers)
             response = conn.getresponse()
             raw = response.read(262145)
             if response.status != 200:
@@ -67,9 +119,16 @@ class Cloud:
 class Worker:
     def __init__(self, state_dir, identity, modes, cloud, adapters, monitor):
         self.identity, self.modes, self.cloud, self.adapters, self.monitor = identity, modes, cloud, adapters, monitor
+        self.observe_timing = {}
         self.db = sqlite3.connect(str(state_dir/'remote-claims.sqlite'), isolation_level=None, timeout=5)
         self.db.execute('PRAGMA synchronous=FULL')
         self.db.execute('CREATE TABLE IF NOT EXISTS work (request_id TEXT PRIMARY KEY, claim_id TEXT NOT NULL, command TEXT NOT NULL, stage TEXT NOT NULL, result TEXT, report TEXT, due REAL)')
+        columns={row[1] for row in self.db.execute('PRAGMA table_info(work)')}
+        if 'observe_deadline' not in columns:
+            self.db.execute('ALTER TABLE work ADD COLUMN observe_deadline REAL')
+        if 'observe_attempts' not in columns:
+            self.db.execute('ALTER TABLE work ADD COLUMN observe_attempts INTEGER NOT NULL DEFAULT 0')
+        self.db.execute('CREATE TABLE IF NOT EXISTS rx_journal_evidence (request_id TEXT PRIMARY KEY, evidence TEXT NOT NULL)')
         self.executions = ExecutionStore(state_dir/'remote-executions.sqlite')
         self.executions.recover_inflight()
         # A previously claimed command has no independently verifiable expiry.
@@ -77,6 +136,11 @@ class Worker:
         for rid, claim in self.db.execute("SELECT request_id,claim_id FROM work WHERE stage='execute'").fetchall():
             report = self.report(claim, 'unknown', 'process_interrupted_before_completion')
             self.db.execute("UPDATE work SET stage='report',report=? WHERE request_id=? AND stage='execute'", (json.dumps(report), rid))
+        # A monotonic deadline cannot be reconstructed safely across restart.
+        # No old observation or command is repeated; finish it as unknown.
+        for rid, claim in self.db.execute("SELECT request_id,claim_id FROM work WHERE stage='observe'").fetchall():
+            report=self.report(claim,'unknown','observation_interrupted_by_restart')
+            self.db.execute("UPDATE work SET stage='report',report=? WHERE request_id=? AND stage='observe'",(json.dumps(report),rid))
 
     def close(self):
         self.executions.close();self.db.close()
@@ -86,7 +150,7 @@ class Worker:
                 'claim_id': claim, 'state': state, 'detail': detail[:512], 'source': source, 'receipt': receipt}
 
     def step(self):
-        item = self.db.execute("SELECT request_id,claim_id,command,stage,result,report,due FROM work WHERE stage != 'done' ORDER BY rowid LIMIT 1").fetchone()
+        item = self.db.execute("SELECT request_id,claim_id,command,stage,result,report,due,observe_deadline,observe_attempts FROM work WHERE stage != 'done' ORDER BY rowid LIMIT 1").fetchone()
         if not item:
             modes = self.adapters.available(self.modes)
             response = self.cloud.post('/gateways/'+self.identity['gateway_id']+'/poll?wait_ms=20000',
@@ -103,7 +167,7 @@ class Worker:
             self.db.execute('INSERT INTO work (request_id,claim_id,command,stage) VALUES (?,?,?,?)',
                             (original['request_id'], claim, json.dumps(original, sort_keys=True), 'execute'))
             return
-        rid, claim, raw, stage, result_json, report_json, due = item
+        rid, claim, raw, stage, result_json, report_json, due, observe_deadline, observe_attempts = item
         command = json.loads(raw)
         if stage == 'execute':
             def checked_adapter(cmd):
@@ -128,18 +192,60 @@ class Worker:
             if ack.get('request_id') != rid or ack.get('state') != report['state']:
                 raise ValueError('result acknowledgement mismatch')
             if report['state'] == 'submitted':
-                self.db.execute('UPDATE work SET stage=?,due=? WHERE request_id=?', ('observe', time.time()+10, rid))
+                now=time.time();mono=time.monotonic()
+                self.db.execute('UPDATE work SET stage=?,due=?,observe_deadline=?,observe_attempts=0 WHERE request_id=?', ('observe', now+2, now+60, rid))
+                self.observe_timing[rid]=(now,mono,mono+60)
             else:
                 self.db.execute('UPDATE work SET stage=? WHERE request_id=?', ('done', rid))
-        elif stage == 'observe' and time.time() >= due:
+        elif stage == 'observe':
+            now=time.time();mono=time.monotonic();timing=self.observe_timing.get(rid)
+            if (timing is None or observe_deadline is None or due is None or
+                    now < timing[0] or now-timing[0]+0.5 < mono-timing[1] or
+                    now >= observe_deadline or mono >= timing[2] or observe_attempts >= 4):
+                report=self.report(claim,'unknown','observation_budget_expired_or_clock_unverified')
+                self.db.execute('UPDATE work SET stage=?,report=? WHERE request_id=?',('report',json.dumps(report),rid))
+                self.observe_timing.pop(rid,None)
+                return
+            if now < due:return
+            attempt=observe_attempts+1
+            # Reserve and durably commit before starting any read-only SSH.
+            reservation=self.db.execute("UPDATE work SET observe_attempts=? WHERE request_id=? AND stage='observe' AND observe_attempts=?",(attempt,rid,observe_attempts))
+            if reservation.rowcount != 1:raise ValueError('observation reservation changed')
             result = json.loads(result_json)
-            receipt = self.adapters.destination_receipt(command, result)
-            detail = 'destination_recorded' if receipt else 'destination_unconfirmed'
+            diag={}
+            receipt = self.adapters.destination_receipt(command, result, diagnostics=diag,deadline=timing[2])
+            reason=diag.get('reason','cache_read_unavailable')
+            print('destination observation: %s attempt=%d' % (reason,attempt),flush=True)
+            if not receipt and command['transport']=='tailscale' and diag.get('retryable') is True:
+                saved=self.db.execute('SELECT evidence FROM rx_journal_evidence WHERE request_id=?',(rid,)).fetchone()
+                if saved is None:
+                    evidence,journal_reason=self.adapters.journal_observation(command,result,deadline=timing[2])
+                    print('journal observation: %s' % journal_reason,flush=True)
+                else:
+                    evidence=json.loads(saved[0])
+                if evidence is not None:
+                    source={'origin':command['src'],'origin_boot':result.get('origin_boot'),'seq':result.get('packet_seq'),
+                            'dst':command['dst'],'payload_hex':command['payload_hex']}
+                    journal_receipt=board_receipt(evidence,source,command['dst'])
+                    if journal_receipt is None:raise ValueError('journal evidence invalid')
+                    self.db.execute('INSERT OR IGNORE INTO rx_journal_evidence(request_id,evidence) VALUES (?,?)',
+                                    (rid,json.dumps(evidence,sort_keys=True)))
+                    journal_report=self.report(claim,'board_received','destination_rx_local',receipt=journal_receipt)
+                    self.db.execute('UPDATE work SET stage=?,report=? WHERE request_id=?',('report',json.dumps(journal_report),rid))
+                    self.observe_timing.pop(rid,None)
+                    return
+            if (not receipt and command['transport']=='tailscale' and diag.get('retryable') is True and
+                    observe_deadline is not None and time.time()<observe_deadline and attempt<4):
+                self.db.execute('UPDATE work SET due=? WHERE request_id=?',
+                                (time.time()+3,rid))
+                return
+            detail = 'destination_recorded' if receipt else 'destination_unconfirmed:'+reason
             if not receipt and command['transport'] == 'lora':
                 detail = self.adapters.lora_feedback(result)
             report = self.report(claim, 'received' if receipt else 'unknown',
                                  detail, receipt=receipt)
             self.db.execute('UPDATE work SET stage=?,report=? WHERE request_id=?', ('report', json.dumps(report), rid))
+            self.observe_timing.pop(rid,None)
 
 
 def main():
@@ -148,7 +254,9 @@ def main():
     a = parser.parse_args()
     try:
         config = json.loads(a.config.read_text(encoding='utf-8'))
-        identity = credentials(Path(config['credentials_file']))
+        demo = config.get('demo_http', False)
+        if type(demo) is not bool:
+            raise ValueError('demo_http must be boolean')
         state = Path(config['state_dir'])
         if not state.is_absolute(): raise ValueError('state_dir must be absolute')
         state.mkdir(parents=True, exist_ok=True, mode=0o700)
@@ -161,7 +269,8 @@ def main():
         lock = os.open(str(state/'remote-control.lock'), os.O_CREAT | os.O_RDWR, 0o600)
         import fcntl
         fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
-        cloud = Cloud(config['server_url'], identity['gateway_token'])
+        identity = demo_identity(config, state) if demo else credentials(Path(config['credentials_file']))
+        cloud = Cloud(config['server_url'], identity['gateway_token'], allow_demo_http=demo)
         monitor = NodeMonitor(config);monitor.start()
         worker = Worker(state, identity, modes, cloud, Adapters(config), monitor)
     except (OSError, ValueError, KeyError, TypeError, sqlite3.Error, ImportError) as exc:

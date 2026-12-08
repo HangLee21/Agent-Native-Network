@@ -194,12 +194,16 @@ def main(argv=None):
     parser.add_argument('--state', required=True, help='private persistent publisher SQLite path')
     parser.add_argument('--interval', type=float, default=10)
     parser.add_argument('--once', action='store_true')
+    parser.add_argument('--demo-http', action='store_true', help='explicitly permit unauthenticated remote HTTP demo')
     parser.add_argument('--new-session', action='store_true', help='after stopping other instances, explicitly CAS-register a replacement epoch')
     args = parser.parse_args(argv)
     if not 2 <= args.interval <= 300:
         parser.error('interval must be 2 to 300 seconds')
     try:
-        uploader = TopologyUploader(args.state, args.source)
+        config, reason = _environment_configuration(allow_demo_http=args.demo_http)
+        if not config:
+            raise ValueError(reason)
+        uploader = TopologyUploader(args.state, args.source, config=config)
     except (ValueError, OSError, sqlite3.Error) as exc:
         parser.exit(2, 'topology uploader unavailable: %s\n' % type(exc).__name__)
     stop = threading.Event()

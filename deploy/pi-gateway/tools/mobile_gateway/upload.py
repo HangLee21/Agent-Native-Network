@@ -77,7 +77,7 @@ def _load_dotenv(path=None):
     return values
 
 
-def _configuration(env, file_values=None):
+def _configuration(env, file_values=None, allow_demo_http=False):
     file_values = file_values or {}
     def choose(modern, legacy):
         for source, key, from_file in ((env, modern, False), (env, legacy, False),
@@ -115,20 +115,20 @@ def _configuration(env, file_values=None):
                 local = ipaddress.ip_address(host).is_loopback
             except ValueError:
                 local = host.lower() == 'localhost'
-            if not local:
+            if not local and allow_demo_http is not True:
                 raise ValueError()
     except ValueError:
         return None, 'invalid upload URL: use HTTPS, or HTTP only for loopback, with the ingest path'
     return (parsed.scheme, host, port, token, site), None
 
 
-def _environment_configuration():
+def _environment_configuration(allow_demo_http=False):
     try:
         values = _load_dotenv()
     except ValueError:
         # Fully supplied process environment remains usable even if .env is unreadable.
         values = {key: None for key in UPLOAD_KEYS}
-    return _configuration(os.environ, values)
+    return _configuration(os.environ, values, allow_demo_http=allow_demo_http)
 
 
 class PacketUploader:

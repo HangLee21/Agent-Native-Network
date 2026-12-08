@@ -11,7 +11,7 @@ MAC = re.compile(r'^(?:[0-9a-f]{2}:){5}[0-9a-f]{2}$')
 ALIAS = re.compile(r'^[A-Za-z0-9][A-Za-z0-9_.-]{0,127}$')
 REQUEST = re.compile(r'^[A-Za-z0-9_-]{8,64}$')
 REMOTE_COMMAND = 'python3 ~/eora/tailnet_control.py'
-ALLOWED = frozenset(('info', 'send', 'send_manual', 'link_filter', 'field_records', 'field_status', 'cached_records', 'cached_find', 'neighbors'))
+ALLOWED = frozenset(('info', 'send', 'send_manual', 'link_filter', 'field_records', 'field_status', 'cached_records', 'cached_find', 'neighbors', 'rx_journal_find'))
 
 class TailnetError(RuntimeError):
     pass
@@ -90,6 +90,14 @@ class TailnetClient:
             raise TailnetError(('remote rejected: '+reason[:200]) if isinstance(reason,str) else 'remote rejected')
         reply=value.get('reply')
         identity_reply = reply.get('readback') if isinstance(reply,dict) and cmd=='link_filter' and args.get('clear') is True else reply
+        if cmd == 'rx_journal_find':
+            if (not isinstance(reply,dict) or reply.get('cmd')!=cmd or
+                    reply.get('observer')!=mac or reply.get('boot_id')!=args.get('boot_id') or
+                    not isinstance(reply.get('session'),str) or not re.fullmatch(r'[a-f0-9]{32}',reply['session']) or
+                    (args.get('session') is not None and reply.get('session')!=args['session']) or
+                    reply.get('coverage')!='unknown'):
+                raise TailnetError('remote journal identity missing or mismatched')
+            return reply
         if cmd in ('cached_records','cached_find'):
             if (not isinstance(reply,dict) or str(reply.get('observer','')).lower()!=mac or
                     str(reply.get('node_id','')).lower()!=mac or reply.get('cmd')!=cmd or
