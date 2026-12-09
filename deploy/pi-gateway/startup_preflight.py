@@ -59,6 +59,9 @@ def check(state):
         claims,executions,scenarios,stages=dbs
         from migration_guard import startup_check
         startup_check(state,dbs,NAMES)
+        if claims.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='pending_dual_claim'").fetchone():
+            if claims.execute('SELECT 1 FROM pending_dual_claim LIMIT 1').fetchone():
+                raise ValueError('unresolved dual claim needs recovery')
         if marker.exists():
             from migration_guard import sync_state
             sync_state(state,NAMES)

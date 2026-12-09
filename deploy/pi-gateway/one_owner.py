@@ -56,6 +56,11 @@ class OwnedWorker:
         self.next_resolution_attempt = 0
 
     def step(self):
+        if not self.held and not self.resolution.outstanding() and self.worker.idle_for_poll():
+            # No device work exists. Claiming cannot send; any returned claim is
+            # recorded and executed only by a later guarded step.
+            self.worker.poll_idle()
+            return
         if not self.held:
             self.owner.begin_cloud(self.identity)
             self.held = True
@@ -64,12 +69,16 @@ class OwnedWorker:
             if now < self.next_resolution_attempt:return
             self.next_resolution_attempt=now+5
             if not self.resolution.reconcile():return
-        self.worker.step()
+        action = self.worker.step(defer_single_poll=True)
         pending = self.worker.db.execute("SELECT 1 FROM work WHERE stage!='done' LIMIT 1").fetchone()
         unknown = self.resolution.outstanding()
         if not pending and not unknown and not self.worker.scenarios.blocked() and not self.worker.scenarios.next_delivery():
             self.owner.finish_cloud(self.identity, outcome='completed', evidence_complete=True)
             self.held = False
+            if action == 'idle_poll_due':
+                # Polls can only persist claims. Device dispatch remains in the
+                # next guarded step, even if local work starts meanwhile.
+                self.worker.poll_idle()
 
     def close(self):
         # Never silently release after exceptions or while an outcome is unknown.

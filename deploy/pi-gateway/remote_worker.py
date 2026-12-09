@@ -141,6 +141,13 @@ class Worker:
         if 'observe_attempts' not in columns:
             self.db.execute('ALTER TABLE work ADD COLUMN observe_attempts INTEGER NOT NULL DEFAULT 0')
         self.db.execute('CREATE TABLE IF NOT EXISTS rx_journal_evidence (request_id TEXT PRIMARY KEY, evidence TEXT NOT NULL)')
+        self.db.execute('CREATE TABLE IF NOT EXISTS pending_dual_claim (run_id TEXT PRIMARY KEY, claim_id TEXT NOT NULL, plan TEXT NOT NULL)')
+        # A dual claim saved outside the execution guard must never be launched
+        # after restart. Move it into the existing unknown/audit journal first.
+        for rid, claim, raw in self.db.execute('SELECT run_id,claim_id,plan FROM pending_dual_claim').fetchall():
+            self.scenarios.reserve_claim(rid, claim, json.loads(raw))
+            self.scenarios.recover_interrupted()
+            self.db.execute('DELETE FROM pending_dual_claim WHERE run_id=?', (rid,))
         self.executions = ExecutionStore(state_dir/'remote-executions.sqlite')
         self.executions.recover_inflight()
         # A previously claimed command has no independently verifiable expiry.
@@ -196,10 +203,62 @@ class Worker:
         self.stage_thread = threading.Thread(target=run_stage, name='simulated-stage-run', daemon=True)
         self.stage_thread.start()
 
-    def step(self):
+    def idle_for_poll(self):
+        """Read-only check; a returned claim must still be guarded before use."""
+        return (not self.db.execute("SELECT 1 FROM work WHERE stage!='done' LIMIT 1").fetchone()
+                and not self.db.execute('SELECT 1 FROM pending_dual_claim LIMIT 1').fetchone()
+                and self.stage_channel is None
+                and not (self.stage_thread and self.stage_thread.is_alive())
+                and not self.scenarios.blocked() and not self.scenarios.next_delivery())
+
+    def poll_single(self, *, wait_ms=20000):
+        """Only claim and persist a single command; never call a device here."""
+        modes = self.adapters.available(self.modes)
+        response = self.cloud.post('/gateways/'+self.identity['gateway_id']+'/poll?wait_ms='+str(wait_ms),
+                                   {'site_id': self.identity['site_id'], 'capabilities': modes,
+                                    'nodes': self.monitor.current(modes)}, timeout=28)
+        command = response.get('command')
+        if command is None: return False
+        if not isinstance(command, dict): raise ValueError('invalid claim')
+        claim = command.get('claim_id')
+        if not isinstance(claim, str) or not re.fullmatch(r'[0-9a-f]{64}', claim): raise ValueError('invalid claim')
+        original = dict(command);original.pop('claim_id')
+        validate(original, self.identity['site_id'], self.identity['gateway_id'])
+        if original['transport'] not in self.modes: raise ValueError('unadvertised transport')
+        self.db.execute('INSERT INTO work (request_id,claim_id,command,stage) VALUES (?,?,?,?)',
+                        (original['request_id'], claim, json.dumps(original, sort_keys=True), 'execute'))
+        return True
+
+    def poll_idle(self):
+        """Claim only; dual and single device dispatch require a later guard."""
+        modes = self.adapters.available(self.modes)
+        if self.run_channel is not None:
+            # Refresh server-side node ages immediately before dual-run eligibility.
+            # This poll may claim a single command, which must be persisted first.
+            if self.poll_single(wait_ms=0): return
+            offered = self.run_channel.poll(self.identity, modes, self.monitor.current(modes))
+            if offered is not None:
+                if 'tailscale' not in modes or not isinstance(offered, dict) or set(offered) != {'run', 'claim_id'}:
+                    raise ValueError('invalid dual claim')
+                plan, claim = offered['run'], offered['claim_id']
+                dual_commands(plan, self.identity)
+                if not isinstance(claim, str) or not re.fullmatch(r'[0-9a-f]{64}', claim):
+                    raise ValueError('invalid dual claim')
+                self.db.execute('INSERT INTO pending_dual_claim(run_id,claim_id,plan) VALUES (?,?,?)',
+                                (plan['run_id'], claim, json.dumps(plan, sort_keys=True)))
+                return
+        self.poll_single()
+
+    def step(self, *, defer_single_poll=False):
         item = self.db.execute("SELECT request_id,claim_id,command,stage,result,report,due,observe_deadline,observe_attempts FROM work WHERE stage != 'done' ORDER BY rowid LIMIT 1").fetchone()
         if not item:
             modes = self.adapters.available(self.modes)
+            deferred = self.db.execute('SELECT run_id,claim_id,plan FROM pending_dual_claim ORDER BY rowid LIMIT 1').fetchone()
+            if deferred:
+                rid, claim, raw = deferred
+                execute_dual(json.loads(raw), claim, self.identity, self.scenarios, self.adapters, self.monitor, self.executions)
+                self.db.execute('DELETE FROM pending_dual_claim WHERE run_id=?', (rid,))
+                return
             if self.stage_thread and self.stage_thread.is_alive():
                 try:
                     if self.stage_channel.stop_requested(self.identity, *self.stage_identity): self.stage_stop.set()
@@ -238,6 +297,8 @@ class Worker:
                     if not isinstance(offered,dict) or set(offered)!={'run','claim_id'}: raise ValueError('invalid stage claim')
                     self.start_stage(offered['run'], offered['claim_id'])
                     return
+            if defer_single_poll:
+                return 'idle_poll_due'
             if self.run_channel is not None:
                 offered=self.run_channel.poll(self.identity,modes,self.monitor.current(modes))
                 if offered is not None:
@@ -245,19 +306,7 @@ class Worker:
                         raise ValueError('invalid dual claim')
                     execute_dual(offered['run'],offered['claim_id'],self.identity,self.scenarios,self.adapters,self.monitor,self.executions)
                     return
-            response = self.cloud.post('/gateways/'+self.identity['gateway_id']+'/poll?wait_ms=20000',
-                                       {'site_id': self.identity['site_id'], 'capabilities': modes,
-                                        'nodes': self.monitor.current(modes)}, timeout=28)
-            command = response.get('command')
-            if command is None: return
-            if not isinstance(command, dict): raise ValueError('invalid claim')
-            claim = command.get('claim_id')
-            if not isinstance(claim, str) or not re.fullmatch(r'[0-9a-f]{64}', claim): raise ValueError('invalid claim')
-            original = dict(command);original.pop('claim_id')
-            validate(original, self.identity['site_id'], self.identity['gateway_id'])
-            if original['transport'] not in self.modes: raise ValueError('unadvertised transport')
-            self.db.execute('INSERT INTO work (request_id,claim_id,command,stage) VALUES (?,?,?,?)',
-                            (original['request_id'], claim, json.dumps(original, sort_keys=True), 'execute'))
+            self.poll_single()
             return
         rid, claim, raw, stage, result_json, report_json, due, observe_deadline, observe_attempts = item
         command = json.loads(raw)

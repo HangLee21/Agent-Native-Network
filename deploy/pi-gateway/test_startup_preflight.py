@@ -49,6 +49,11 @@ class Tests(unittest.TestCase):
         from unittest.mock import patch
         with patch('startup_preflight.sqlite3.connect',side_effect=sqlite3.OperationalError('permission denied')):
             with self.assertRaises(sqlite3.OperationalError):check(self.root)
+    def test_deferred_dual_claim_refuses_unverified_restart(self):
+        self.edit(NAMES[0], 'CREATE TABLE pending_dual_claim(run_id TEXT,claim_id TEXT,plan TEXT)')
+        self.assertFalse(check(self.root)['hold'])
+        self.edit(NAMES[0], 'INSERT INTO pending_dual_claim VALUES(?,?,?)', ('run_0001','a'*64,'{}'))
+        with self.assertRaisesRegex(ValueError, 'unresolved dual claim'):check(self.root)
     def test_unsent_scenario_event_holds_guard(self):
         self.edit(NAMES[2],"INSERT INTO runs VALUES('x','completed','restored')")
         self.edit(NAMES[2],"INSERT INTO events VALUES('x',1)")

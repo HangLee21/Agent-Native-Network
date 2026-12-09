@@ -98,6 +98,12 @@ class OwnerTests(unittest.TestCase):
             owned=OwnedWorker(worker,owner)
             try:
                 owned.step()
+                self.assertEqual(worker.db.execute('SELECT count(*) FROM pending_dual_claim').fetchone()[0], 1)
+                self.assertEqual(len(adapters.sent), 0)
+                # A cloud claim alone does not execute; local work can finish first.
+                owner.start_stage({'request_id':'local_before_dual'})
+                runner.restored()
+                owned.step()
                 with self.assertRaises(ValueError): owner.start_stage({'request_id':'request_1'})
                 while worker.scenarios.next_delivery(): owned.step()
                 self.assertEqual(worker.scenarios.snapshot(RUN['run_id'])['state'],'completed')
