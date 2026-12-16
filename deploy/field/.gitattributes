@@ -1,0 +1,5 @@
+* -text whitespace=cr-at-eol
+*.bin binary
+# Preserve exact hashed firmware inputs, including original end-of-file blank lines.
+firmware/src/** whitespace=cr-at-eol,-blank-at-eof
+node/gps_feed.py.in whitespace=cr-at-eol,-blank-at-eof

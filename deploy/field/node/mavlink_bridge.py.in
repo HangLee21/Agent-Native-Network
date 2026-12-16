@@ -1,0 +1,107 @@
+#!/usr/bin/env python3
+# -*- coding: utf-8 -*-
+"""MAVLink serial <-> UDP 14550 bridge (server mode).
+
+串口 /dev/ttyAMA0 (115200) 与 UDP 14550 双向透传；UDP 侧为“服务端”：
+任何向 14550 发来数据的客户端(地面站 QGC / 基线脚本)都会被记住，
+之后串口收到的飞控数据会转发给它；60 秒无流量的客户端自动剔除。
+只做字节转发，不解析、不改写任何 MAVLink 报文；不向飞控发送任何主动指令
+（除非地面站自己发来的数据）。
+"""
+import os
+import select
+import socket
+import sys
+import time
+
+import serial
+
+DEV = os.environ.get("ML_DEV", "/dev/ttyAMA0")
+BAUD = int(os.environ.get("ML_BAUD", "115200"))
+PORT = int(os.environ.get("ML_PORT", "14550"))
+CLIENT_TIMEOUT = float(os.environ.get("ML_CLIENT_TIMEOUT", "60"))
+
+
+def log(*a):
+    print(time.strftime("%Y-%m-%d %H:%M:%S"), *a, flush=True)
+
+
+def main():
+    try:
+        ser = serial.Serial(DEV, BAUD, timeout=0)
+    except Exception as e:
+        log("open serial failed: %s: %s" % (DEV, e))
+        return 1
+    # Read-only optional LOCAL mirror of telemetry from serial; no flight-controller writes.
+    try:
+        mirror = socket.socket(socket.AF_UNIX, socket.SOCK_DGRAM)
+        mirror.setblocking(False)
+    except OSError:
+        mirror = None
+    udp = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+    udp.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+    udp.bind(("0.0.0.0", PORT))
+    udp.setblocking(False)
+    try:
+        ser.reset_input_buffer()
+    except Exception:
+        pass
+    clients = {}
+    log("bridge up: %s @ %d <-> udp 0.0.0.0:%d" % (DEV, BAUD, PORT))
+    n_ser = n_udp = 0
+    last_stat = time.time()
+    while True:
+        try:
+            r, _, _ = select.select([ser, udp], [], [], 1.0)
+        except Exception as e:
+            log("select error:", e)
+            time.sleep(0.5)
+            continue
+        now = time.time()
+        if ser in r:
+            try:
+                data = ser.read(4096)
+            except Exception as e:
+                log("serial read error:", e)
+                return 1
+            if data:
+                if mirror is not None:
+                    try:
+                        mirror.sendto(data, "/run/@ROVER@-gps/input")
+                    except OSError:
+                        pass
+                n_ser += len(data)
+                dead = [a for a, t in clients.items() if now - t > CLIENT_TIMEOUT]
+                for a in dead:
+                    clients.pop(a, None)
+                for a in list(clients):
+                    try:
+                        udp.sendto(data, a)
+                    except OSError:
+                        pass
+        if udp in r:
+            while True:
+                try:
+                    data, addr = udp.recvfrom(4096)
+                except BlockingIOError:
+                    break
+                except OSError:
+                    break
+                if not data:
+                    continue
+                if addr not in clients:
+                    log("new GCS client:", addr)
+                clients[addr] = now
+                n_udp += len(data)
+                try:
+                    ser.write(data)
+                except Exception as e:
+                    log("serial write error:", e)
+        if now - last_stat >= 120:
+            log("stat: serial->udp %d B, udp->serial %d B, clients=%d" % (n_ser, n_udp, len(clients)))
+            n_ser = n_udp = 0
+            last_stat = now
+
+
+if __name__ == "__main__":
+    sys.exit(main() or 0)

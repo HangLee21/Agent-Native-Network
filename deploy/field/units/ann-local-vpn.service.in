@@ -1,0 +1,15 @@
+[Unit]
+Description=RHF standalone vpn
+After=network.target
+[Service]
+User=root
+WorkingDirectory=/
+Environment=HOME=/
+Environment=PATH=/opt/ann-standalone-20261216/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
+
+UMask=0077
+ExecStart=/opt/ann-standalone-20261216/bin/tailscaled --state=/var/lib/ann-tail/tailscaled.state --socket=/run/ann-tail.sock --port=41641
+Restart=on-failure
+RestartSec=10
+[Install]
+WantedBy=multi-user.target

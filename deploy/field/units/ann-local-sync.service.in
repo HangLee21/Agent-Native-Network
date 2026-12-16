@@ -1,0 +1,15 @@
+[Unit]
+Description=RHF standalone sync
+After=network.target ann-local-bridge.service
+[Service]
+User=rover
+WorkingDirectory=/home/rover
+Environment=HOME=/home/rover
+Environment=PATH=/opt/ann-standalone-20261216/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
+
+UMask=0077
+ExecStart=/opt/ann-standalone-20261216/python3 -u /home/rover/eora/observation-sync-20261210/sync.py --source /home/rover/eora/observation-records --state /home/rover/eora/observation-sync-20261210/progress.sqlite3 --key /home/rover/.ssh/observation-sync-20261210/id_ed25519 --known-hosts /home/rover/.ssh/observation-sync-20261210/known_hosts --host @ARCHIVE_HOST@
+Restart=on-failure
+RestartSec=10
+[Install]
+WantedBy=multi-user.target

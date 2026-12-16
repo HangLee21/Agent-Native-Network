@@ -1,0 +1,61 @@
+"""Only the existing serial owner may submit samples. No flight-controller writes."""
+import time, json, math
+from pathlib import Path
+
+FILE = Path('/run/@ROVER@-gps/sample.json')
+MAC = '@MAC@'
+
+def packet(s, now, info, seq):
+    if not info or info.get('node_id') != MAC or info.get('node_number') != @NODE@ or not info.get('ok'):
+        return
+    boot = info.get('boot_id')
+    if type(boot) is not int or not 0 < boot < 2**32 or s.get('sysid') != @SYSID@:
+        return
+    elapsed = now - s['stamp']
+    age, gps = s['gps']
+    ticks = math.ceil((age + elapsed*1000)/100)
+    if elapsed < 0 or age < 0 or not 0 <= ticks < 47:
+        return
+    batt = 127
+    if 'battery' in s:
+        ms, pct = s['battery']
+        if 0 <= ms + 1000*elapsed < 3000 and type(pct) is int and 0 <= pct <= 100:
+            batt = pct
+    valid = gps.get('valid') is True
+    position = [0,0,0,0,65535,65535]
+    if valid:
+        position = [3, gps['lat_e7'], gps['lon_e7'], round(gps['alt_m']),
+                    gps.get('speed_cms',65535), gps.get('heading_cdeg',65535)]
+    def byte(k):
+        val = gps.get(k,255)
+        return val if type(val) is int and 0 <= val < 255 else 255
+    v = [boot,seq]+position+[byte(k) for k in ('sats','hdop_x10','vdop_x10')]+[batt,ticks]
+    if len(v)==13 and all(type(t) is int for t in v):
+        return {'cmd':'fc_gps','sample':v}
+
+class Feed:
+    def __init__(self):
+        self.due = self.last = 0
+
+    def tick(self, link, info, now):
+        if now < self.due:
+            return info
+        self.due = now+1
+        try:
+            s = json.loads(FILE.read_bytes())
+            n = max(self.last+1, int(time.time()))
+            q = packet(s, now, info, n)
+        except (OSError, ValueError, TypeError, AttributeError, KeyError, OverflowError):
+            return info
+        if not q:
+            if not info or not info.get('ok'):
+                self.due = now+5
+                return link.ask({'cmd':'info'},timeout=.5) or {}
+            return info
+        self.last = n
+        ret = link.ask(q, timeout=.5)
+        if not ret or not ret.get('ok'):
+            self.due = now+3
+            return link.ask({'cmd':'info'},timeout=.5) or {}
+        return info
+

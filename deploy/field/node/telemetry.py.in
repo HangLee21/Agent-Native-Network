@@ -1,0 +1,92 @@
+"""One way @ROVER@ GPS_RAW_INT / SYS_STATUS / BATTERY_STATUS telemetry."""
+import json,os,socket,struct,time
+from pathlib import Path
+SOCK="/run/@ROVER@-gps/input"
+EXTRA={0:50,1:124,24:24,147:154}
+
+def crc(b):
+    c=0xffff
+    for a in b:
+        t=(a^(c&255))
+        t=(t^(t<<4))&255
+        c=(c>>8)^(t<<8)^(t<<3)^(t>>4)
+    return c
+
+class Flight:
+    def __init__(self):
+        self.buf=bytearray()
+        self.sysid=None
+        self.hb=-100
+        self.samples={}
+    def feed(self,data,now):
+        self.buf.extend(data)
+        b=self.buf
+        while len(b)>=8:
+            if b[0] not in (253,254):
+                del b[0]
+                continue
+            v2=b[0]==253
+            start=10 if v2 else 6
+            if len(b)<start:break
+            end=start+b[1]
+            full=end+2+(13 if v2 and b[2]&1 else 0)
+            if len(b)<full:break
+            mid=int.from_bytes(b[7:10],'little') if v2 else b[5]
+            if mid not in EXTRA:
+                del b[:full]
+                continue
+            if (v2 and b[2]&254) or crc(b[1:end]+bytes([EXTRA[mid]]))!=int.from_bytes(b[end:end+2],'little'):
+                del b[0]
+                continue
+            sid,comp=b[5:7] if v2 else b[3:5]
+            payload=bytes(b[start:end])
+            del b[:full]
+            if comp!=1 or not sid or not payload:continue
+            if not v2 and len(payload)<{0:9,1:31,24:30,147:36}[mid]:continue
+            p=payload.ljust(52,b'\0')
+            if mid==0:
+                if p[4]==6 or p[5]==8:continue
+                if sid!=self.sysid or now-self.hb>4:self.samples.clear()
+                self.sysid=sid
+                self.hb=now
+                continue
+            if sid!=self.sysid or now-self.hb>4:continue
+            if mid==24:
+                _,lat,lon,alt,eph,epv,speed,cog,fix,sats=struct.unpack_from('<QiiiHHHHBB',p)
+                valid=3<=fix<=6 and abs(lat)<=900000000 and abs(lon)<=1800000000 and (lat!=0 or lon!=0)
+                gps=dict(valid=valid,fix_3d=valid,flags=(3 if valid else 0))
+                if sats!=255:gps['sats']=sats
+                if valid:
+                    gps.update(lat_e7=lat,lon_e7=lon,alt_m=round(alt/1000,3))
+                    if speed<65535:gps['speed_cms']=speed
+                    if cog<36000:gps['heading_cdeg']=cog
+                    if eph<65535:gps['hdop_x10']=round(eph/10)
+                    if epv<65535:gps['vdop_x10']=round(epv/10)
+                self.samples['gps']=(now,gps)
+            if mid==1 or (mid==147 and p[32]==0):
+                pct=p[30 if mid==1 else 35]
+                if pct<=100:self.samples['battery']=(now,pct)
+    def snapshot(self,now):
+        if now-self.hb>4:return {}
+        return {k:[round((now-t)*1000),v] for k,(t,v) in self.samples.items() if 0<=now-t<3}
+
+
+def main():
+    Path(SOCK).unlink(missing_ok=True)
+    local=socket.socket(socket.AF_UNIX,socket.SOCK_DGRAM)
+    local.bind(SOCK)
+    flight=Flight()
+    last=0
+    tmp=Path(SOCK).with_name('sample.partial')
+    while True:
+        data=local.recv(4096)
+        now=time.monotonic()
+        flight.feed(data,now)
+        if now-last<0.5:continue
+        last=now
+        fields=flight.snapshot(now)
+        fields.update(stamp=now,sysid=flight.sysid)
+        tmp.write_text(json.dumps(fields,allow_nan=False))
+        os.replace(tmp,tmp.with_name('sample.json'))
+
+if __name__=='__main__':main()
