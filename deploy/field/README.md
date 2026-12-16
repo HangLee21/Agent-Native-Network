@@ -46,6 +46,23 @@ python -B prepare.py /private/site.json /private/new-release
 
 GPS 约 5 秒过期，无定位时保留状态，不填坐标。定位有效时历史快照含经纬度和海拔米数，回放粒度受采样间隔限制。208 字节帧带 GPS 可容纳 7 条邻居，同时带状态时为 5 条，其余轮转。检查归档时对照 UTC 时间和原始快照，勿将网关 ACK 当成目的节点收件。
 
+## RHF 开机校时、异常修复与历史补偿
+
+此改动只涉及独立网关。接收、节点、飞控和网站无需随之升级。安装安排在现场空闲时，先保存原程序、服务配置、时钟配置、原始记录和进度库的一致备份。
+
+1. 确认原 ntpd 使用启动参数 `-g`，保留已有时间源，检查 `/etc/ntp.conf` 已含 `server 203.107.6.88 iburst` 和 `server 162.159.200.123 iburst`，避免重复添加。检查 `/bin/systemctl` 和 `/sbin/fake-hwclock` 可执行。网关需允许访问 UDP 123。更换时间源时同步核对 clock_guard.py。
+2. 将 gateway 中的 `ann_clock.py` 和 `clock_guard.py` 安装到 `/opt/ann-clock/`，创建 `/var/lib/ann-clock`。两个目录归 root 所有，权限 0755，脚本 0644。确认 ARM Python 包装器、运行库和父目录归 root 管理，普通账号不可写。安装生成的 `units/ann-clock.service` 到 /etc/systemd/system，核对 systemd-analyze verify，执行 daemon-reload 和 `systemctl enable --now ann-clock.service`。先核实日志偏差和当前启动编号的 first、latest 文件，再切换上报。
+3. 先暂停 ann-local-sync，再短暂停止 ann-local-recorder 和 ann-local-uploader。将 `ann_clock.py` 分别复制到网关的 recorder.py、sync.py、上传器 run.py 旁边。按原路径更新 recorder.py、sync.py 和上传器 tools/mobile_gateway/topology_upload.py。保留原 settings、密钥、站点和数据库。在这三个服务中合入模板新增的 Wants、After 和 ANN_CLOCK_DIR，保留现场命令行。检查服务文件，daemon-reload 后先恢复 recorder，再恢复 uploader 和 sync。无需重启其他服务。
+4. 验收 `journalctl -b -u ann-clock -u ann-local-recorder -u ann-local-uploader -u ann-local-sync`。核实原始文件继续增长、云端采集与接收时间接近、序号递增、历史可按修正后的时间查询。开机早期如果还没有时间源，先检查原始记录。现场自行断电前应另行确认业务空闲。
+5. 回退时先停这三个服务。保留全部记录、时钟目录和最新进度，尤其不能用旧库覆盖已经推进的序号。尚有 pending 行时保留新版 sync 和校时服务，或暂停续传。旧版 sync 不识别待补时记录，会按错误时间归档。核对待补时记录已处理后再按备份恢复旧程序与服务配置。
+
+### 行为与限制
+
+- 守护进程开机查两个固定时间源，只有一个响应或两者冲突时再查备用池。至少两个不同 IP 的估计相差不超过 300 毫秒才采纳。无共识时退避重试，最长约每分钟一次。NTP 本身未做密码学认证。系统时间仍由原 ntpd 管理。若服务停止则尝试启动，偏差超过 1.5 秒且连续两轮时间参考稳定时请求重启 ntpd，修复间隔至少五分钟。误差不超过 0.5 秒时每小时最多保存一次 fake-hwclock。
+- 每条记录保留 `gateway_clock.wall_at`、Linux 启动标识和开机计时。实时上报按本次开机最近一次时间参考推算 UTC，未取得参考或失去参考超过六小时则暂停实时上报，参考恢复后自动继续。不会重置发布者或覆盖已有未来时间戳。网关保留原接收与 GPS 年龄，过期的定位仍按过期处理。
+- 校时前的记录先落盘。同步时按同一次开机首次校时的 UTC 加上开机计时差计算 `observed_at`。估算记录标记 estimated，basis 区分 backfill、ntp 和超过三分钟未重新校时的 holdover。长时间离线可能有漂移。若整次开机都没取得时间参考，记录保留待核，不套用下一次启动的时钟，其他文件仍可续传。不要删除时钟目录或原始文件。1 GiB 容量限制依然生效。
+- 历史归档仅在服务器确认接收后按原始字节推进。旧格式和已上传历史保持原样。离线导出可用 `python3 export_clock.py 原始文件 新副本.jsonl --anchors 时钟目录`，需要原始文件对应的时钟目录。输出不得放回同步输入集合。工具拒绝覆盖文件或导出缺少参考的待补时记录。
+
 ## 固件构建
 
 使用 ESP-IDF 5.5.1 和 esp-14.2.0_20241119 工具链，在已加载 IDF 环境的终端中，使用新的外部构建目录。SDK 配置使用交付副本。保留源码原始字节，构建 ID 含源码摘要。

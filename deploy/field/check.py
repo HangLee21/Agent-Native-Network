@@ -76,6 +76,7 @@ def main():
                 compile((ROOT/name).read_bytes(), name, 'exec')
         assert json.loads((pkg/'radio.json').read_bytes()) == dict(cmd='lora_ref_config', frequency_hz=470200000, jitter_ms=1000)
         env = os.environ.copy()
+        env.pop('ANN_CLOCK_DIR', None)
         env['PYTHONPATH'] = os.pathsep.join(map(str, [pkg/'control', pkg/'node', pkg/'gateway',
                                                      pkg/'gateway/tools/flight_link', ROOT/'tests', ROOT/'tests/fixture_worker']))
         src = ROOT/'firmware/src'
@@ -84,9 +85,11 @@ def main():
         subprocess.run([os.getenv('CC','gcc'), '-std=c11', '-I', str(src), '-I', str(field),
                         '-I', str(field/'lora_ref'), str(ROOT/'tests/wire.c'), str(field/'lrn1_frame.c'),
                         str(src/'mid.c'), '-o', str(exe)], check=True, cwd=tmp)
-        for script, args in [('wire.py',[str(exe)]), ('test_mac.py',[]), ('verify_three.py',[])]:
+        for script, args in [('wire.py',[str(exe)]), ('test_mac.py',[]), ('verify_three.py',[]), ('test_clock.py',[])]:
             subprocess.run([sys.executable,'-B',str(ROOT/'tests'/script), *args], check=True, env=env, cwd=tmp)
-        test_archive(pkg, tmp)
+        with patch.dict(os.environ):
+            os.environ.pop('ANN_CLOCK_DIR', None)
+            test_archive(pkg, tmp)
     print('Verified', len(manifest['files']), 'file digests')
 
 
