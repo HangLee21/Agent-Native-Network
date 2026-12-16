@@ -4,6 +4,7 @@ import hashlib
 import http.client
 import ipaddress
 import json
+import os
 import sqlite3
 import threading
 import time
@@ -155,6 +156,11 @@ class TopologyUploader:
                             (uuid.uuid4().hex, epoch, site, epoch))
 
     def run_once(self):
+        clocked = 'ANN_CLOCK_DIR' in os.environ
+        if clocked:
+            import ann_clock
+            root, key = ann_clock.clock_dir(), ann_clock.boot_id()
+            ann_clock.live_ms(root, key, ann_clock.boot_us())
         site = self.config[4]
         publisher, registration, expected, epoch, _ = self.db.execute('SELECT publisher, registration, expected, epoch, seq FROM topology_publisher WHERE site=?', (site,)).fetchone()
         if epoch is None:
@@ -166,7 +172,8 @@ class TopologyUploader:
             with self.db:
                 self.db.execute('UPDATE topology_publisher SET epoch=? WHERE site=? AND epoch IS NULL', (epoch, site))
         raw = request_json('http', self.source_host, self.source_port, 'GET', '/api/v1/lora/topology')
-        captured = int(time.time() * 1000)
+        captured = (ann_clock.live_ms(root, key, ann_clock.boot_us())
+                    if clocked else int(time.time() * 1000))
         snapshot = json.dumps(clean_snapshot(raw), ensure_ascii=False, separators=(',', ':'), allow_nan=False)
         data = snapshot.encode('utf-8')
         if len(data) > MAX_BYTES:
@@ -221,6 +228,7 @@ def main(argv=None):
                 failed = False
             except (ValueError, OSError, sqlite3.Error, http.client.HTTPException) as exc:
                 safe_reasons = {'HTTP status 409': 'server rejected publisher, sequence or capture time; stop other instances, check clocks and retained state',
+                                'waiting for trusted gateway time': 'waiting for gateway time sync, retrying automatically',
                                 'capture clock regressed': 'local clock moved backwards; correct clock or explicitly start a new session after stopping other instances',
                                 'source unavailable': 'local topology source unavailable',
                                 'source unavailable or unsupported': 'local topology source unsupported',

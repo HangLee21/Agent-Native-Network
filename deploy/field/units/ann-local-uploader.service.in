@@ -1,7 +1,9 @@
 [Unit]
 Description=RHF standalone uploader
-After=network.target ann-local-bridge.service
+Wants=ann-clock.service
+After=network.target ann-local-bridge.service ann-clock.service
 [Service]
+Environment=ANN_CLOCK_DIR=/var/lib/ann-clock
 User=rover
 WorkingDirectory=/home/rover
 Environment=HOME=/home/rover

@@ -1,0 +1,19 @@
+[Unit]
+Description=RHF UTC reference and NTP recovery
+Wants=ntp.service
+After=network.target ntp.service
+
+[Service]
+Type=simple
+User=root
+WorkingDirectory=/opt/ann-clock
+Environment=PATH=/usr/sbin:/usr/bin:/sbin:/bin
+Environment=PYTHONPATH=
+UMask=0022
+NoNewPrivileges=yes
+ExecStart=/opt/ann-standalone-20261216/python3 -s -B -u /opt/ann-clock/clock_guard.py
+Restart=on-failure
+RestartSec=10
+
+[Install]
+WantedBy=multi-user.target
