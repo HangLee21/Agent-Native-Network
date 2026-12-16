@@ -1,0 +1,9 @@
+__pycache__/
+*.pyc
+*.sqlite*
+*.log
+*.local.json
+private/
+firmware/src/field_agent/idf/build/
+firmware/src/field_agent/idf/sdkconfig*
+!firmware/src/field_agent/idf/sdkconfig.defaults

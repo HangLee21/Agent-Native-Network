@@ -1,0 +1,15 @@
+[Unit]
+Description=RHF standalone control
+After=network.target ann-local-bridge.service ann-local-vpn.service
+[Service]
+User=rover
+WorkingDirectory=/home/rover
+Environment=HOME=/home/rover
+Environment=PATH=/opt/ann-standalone-20261216/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
+TimeoutStopSec=75
+UMask=0077
+ExecStart=/opt/ann-standalone-20261216/python3 -B /home/rover/.local/share/rover-full-control-20261209/embedded_workbench_run.py --workbench-root /home/rover/.local/share/rover-local-workbench-20261209 --workbench-state /home/rover/.local/share/rover-local-workbench-20261209/state --cloud-config /home/rover/.local/share/rover-full-control-20261209/control-settings.json
+Restart=on-failure
+RestartSec=10
+[Install]
+WantedBy=multi-user.target

@@ -1,0 +1,103 @@
+"""Bounded LRC3 support for the existing RHF UDP owner; Python 3.4 compatible."""
+import base64,binascii,collections,hmac,json,os,re,struct,time,zlib
+
+MAC=re.compile(r'^[0-9a-f]{2}(?::[0-9a-f]{2}){5}$')
+LRC3=struct.Struct('<4sBBH6sHIIQI6sBB')
+LRA3=struct.Struct('<4sBBH6sHIIQIIII')
+
+# Generated from build_mac.py. Shared carrier remains an explicit migration fallback.
+_RHF_PLAN = {
+@PLAN@
+}
+
+def rhf_carrier(mac, report, radio):
+    """Resolve a fresh, role-TX uplink to its current receive carrier."""
+    if not isinstance(radio, dict) or radio.get('datr') != 'SF7BW125':
+        return None
+    freq = radio.get('freq')
+    if type(freq) not in (int, float):
+        return None
+    if freq == 470.0:
+        return 470.0
+    if not isinstance(report, dict) or report.get('observer_id') != mac:
+        return None
+    number = report.get('node_number')
+    if type(number) is not int or not isinstance(mac, str):
+        return None
+    assigned = _RHF_PLAN.get((number, mac))
+    return assigned if assigned == freq else None
+
+class Downlink(object):
+ def __init__(self,state,sock,token_path):
+  self.state=state;self.sock=sock
+  with open(token_path,'r') as f:self.secret=f.read().strip()
+  if not re.match(r'^[0-9a-f]{64}$',self.secret):raise ValueError('invalid control secret')
+  self.addr=None;self.pull_at=None;self.pending={};self.commands=collections.deque(maxlen=64)
+ def authorized(self,header):
+  return isinstance(header,str) and hmac.compare_digest(header,'Bearer '+self.secret)
+ def pull(self,addr):
+  with self.state.lock:self.addr=addr;self.pull_at=time.monotonic()
+ def ready(self):
+  return self.addr is not None and self.pull_at is not None and 0<=time.monotonic()-self.pull_at<30
+ def health(self):
+  with self.state.lock:return {'worker_state':'running','route_ready':self.ready()}
+ def view(self):
+  with self.state.lock:
+   self.expire();return {'schema':'lora.commands.v1','commands':list(reversed(self.commands))}
+ def expire(self):
+  now=time.monotonic()
+  for token,value in list(self.pending.items()):
+   if now-value['started']>=30:
+    if value['entry']['gateway_tx_status']=='pending':value['entry']['gateway_tx_status']='unknown_timeout'
+    del self.pending[token]
+ def submit(self,body):
+  if not isinstance(body,dict) or set(body)!={'operation','target','dst','payload_hex','ttl_ms','tx_config'} or body['operation']!='send':raise ValueError('invalid command')
+  target,dst,payload,ttl,tx=(body[k] for k in ('target','dst','payload_hex','ttl_ms','tx_config'))
+  if not isinstance(target,str) or not isinstance(dst,str) or not MAC.match(target) or not MAC.match(dst) or target==dst or int(dst[:2],16)&1:raise ValueError('invalid node')
+  if not isinstance(payload,str) or len(payload)>248 or len(payload)%2 or not re.match(r'^[0-9a-f]*$',payload):raise ValueError('invalid payload')
+  if type(ttl) is not int or ttl<1000 or ttl>10000:raise ValueError('invalid ttl')
+  if not isinstance(tx,dict) or tx.get('freq')!=470.0 or tx.get('rfch')!=0 or set(tx)-{'freq','rfch','powe','modu','datr','codr','ipol','ncrc'}:raise ValueError('invalid TX settings')
+  allowed={'freq':470.0,'rfch':0,'powe':14,'modu':'LORA','datr':'SF7BW125','codr':'4/5','ipol':False,'ncrc':False}
+  if any(tx[k]!=allowed[k] for k in tx):raise ValueError('unexpected TX setting')
+  with self.state.lock:
+   self.expire()
+   if not self.ready():raise ValueError('gateway PULL endpoint unavailable')
+   if self.pending:raise ValueError('gateway acknowledgement pending')
+   node=self.state.nodes.get(target);now=time.monotonic()
+   if not node or not 0<=now-node['received']<ttl/1000.0:raise ValueError('target report unavailable or stale')
+   radio=node.get('lora')
+   carrier=rhf_carrier(target,node.get('report'),radio)
+   if carrier is None:raise ValueError('target modulation or frequency mismatch')
+   # Caller settings remain fixed at 470.0. Only the trusted receiver selects RF.
+   allowed['freq']=carrier
+   boot=node['boot'];seq=node['seq'];ident=int.from_bytes(os.urandom(8),'big') or 1
+   data=bytes.fromhex(payload);raw=LRC3.pack(b'LRC3',1,3,48+len(data),bytes.fromhex(target.replace(':','')),0,boot,seq,ident,ttl,bytes.fromhex(dst.replace(':','')),len(data),0)+data
+   frame=raw+struct.pack('<I',zlib.crc32(raw)&0xffffffff)
+   token=os.urandom(2)
+   while token in self.pending:token=os.urandom(2)
+   txpk=dict(allowed,imme=True,size=len(frame),data=base64.b64encode(frame).decode('ascii'))
+   wire=b'\x02'+token+b'\x03'+json.dumps({'txpk':txpk},separators=(',',':')).encode('ascii')
+   entry={'cmd_id':'%016x'%ident,'target':target,'target_boot':boot,'report_seq':seq,'dst':dst,'payload_hex':payload,'gateway_tx_status':'pending','gateway_tx_error':None,'receipt':None}
+   self.commands.append(entry);self.pending[token]={'entry':entry,'addr':self.addr,'started':now}
+   try:self.sock.sendto(wire,self.addr)
+   except OSError:
+    del self.pending[token];entry['gateway_tx_status']='not_sent';raise
+   return dict(entry)
+ def tx_ack(self,data,addr):
+  with self.state.lock:
+   pending=self.pending.get(data[1:3])
+   if pending is None or addr!=pending['addr']:return
+   try:value=json.loads(data[12:].decode('utf8')) if data[12:] else {};error=value.get('txpk_ack',{}).get('error','NONE')
+   except (ValueError,UnicodeError,AttributeError):error='MALFORMED_ACK'
+   entry=pending['entry'];entry['gateway_tx_status']='accepted' if error=='NONE' else 'rejected';entry['gateway_tx_error']=error if isinstance(error,str) else 'MALFORMED_ACK';del self.pending[data[1:3]]
+ def receipt(self,raw):
+  if len(raw)!=48:return
+  try:
+   magic,ver,op,length,mac,flags,boot,seq,ident,status,packet_seq,reserved,crc=LRA3.unpack(raw)
+   if magic!=b'LRA3' or ver!=1 or op!=3 or length!=48 or reserved or crc!=(zlib.crc32(raw[:-4])&0xffffffff):return
+   target=':'.join('%02x'%v for v in mac)
+   with self.state.lock:
+    for entry in self.commands:
+     if entry['cmd_id']=='%016x'%ident and entry['target']==target and entry['target_boot']==boot and entry['report_seq']==seq:
+      entry['receipt']={'kind':'LRA3','target':target,'target_boot':boot,'report_seq':seq,'cmd_id':'%016x'%ident,'status':status,'packet_seq':packet_seq,'duplicate':bool(flags&1)};break
+  except (ValueError,struct.error):return

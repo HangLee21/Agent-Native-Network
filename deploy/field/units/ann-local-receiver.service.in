@@ -1,0 +1,15 @@
+[Unit]
+Description=RHF standalone receiver
+After=network.target
+[Service]
+User=nobody
+WorkingDirectory=/
+Environment=HOME=/
+Environment=PATH=/opt/ann-standalone-20261216/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
+Environment=PYTHONPATH=/opt/ann-gateway/release
+UMask=0077
+ExecStart=/opt/ann-gateway/runtime/jessie-armhf-v1/bin/python3 -B -m tools.flight_link.appliance --gateway-eui @EUI@ --forwarder-host 127.0.0.1 --forwarder-port 1680 --http-host 127.0.0.1 --http-port 18780 --discovery-host 127.0.0.1 --discovery-port 18781
+Restart=on-failure
+RestartSec=10
+[Install]
+WantedBy=multi-user.target

@@ -1,0 +1,15 @@
+[Unit]
+Description=RHF standalone bridge
+After=network.target ann-local-receiver.service
+[Service]
+User=rover
+WorkingDirectory=/home/rover
+Environment=HOME=/home/rover
+Environment=PATH=/opt/ann-standalone-20261216/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
+
+UMask=0077
+ExecStart=/opt/ann-standalone-20261216/python3 -B /home/rover/eora/rhf-topology-bridge/rhf_bridge.py
+Restart=on-failure
+RestartSec=10
+[Install]
+WantedBy=multi-user.target

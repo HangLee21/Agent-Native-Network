@@ -1,5 +1,11 @@
 # EoRa 现场交付包
 
+## 2026-12-16 现场升级
+
+**GPS 节点固件、树莓派采集、八信道与独立 RisingHF 网关请使用 [deploy/field](deploy/field/README.md)。** 从该目录执行 `python -B check.py` 做离线核验。实刷应用为该目录下的 `firmware/mid_edge.bin`，SHA-256 以 `175bbe9e` 开头。旧桌面工具的根目录镜像与一键刷写入口仍为旧版，不用于本次升级。
+
+## 旧版桌面交付包
+
 **打包分支 `codex/production-deployment`，发布标识 `v0.2.0-20261123`。**
 
 开发分支（`codex/baseline-reproduction-20261023`）的前端、后端、做卡与机群工具已并入本分支，
