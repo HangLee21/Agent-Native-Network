@@ -1,5 +1,9 @@
 # Agent-Native Network
 
+## 现场版本 · 2026-12-16
+
+[LRN1 GPS 固件、树莓派采集与独立 RisingHF 网关](deploy/field/README.md) 已与 `codex/production-deployment` 的 `deploy/field/` 同步。现场查阅该目录的升级说明和校验清单，离线回归执行 `python -B deploy/field/check.py`。实验数据与设备私有配置保留在现场或本地。
+
 **Agent-Native Decentralized Wireless Networking for Collaborative Edge Intelligence**
 
 面向自主推理边缘设备的去中心化无线网络研究。更新：2026-10-23。
